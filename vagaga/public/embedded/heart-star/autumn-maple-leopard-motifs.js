@@ -8,10 +8,10 @@
           group: '秋枫豹纹系列', src: `./assets/${id}.png` };
       }
     }
-    for (const [letters, text] of [['ime', 'I ♥ ME'], ['ive', 'I ♥ VE']]) {
+    for (const [letters, text] of [['ime', 'I ♥ ME'], ['ive', 'I ♥ ME']]) {
       const original = assets[`${letters}-rose`], id = `${letters}-autumn-maple-leopard`;
       entries[id] = { ...original, name: `秋枫豹纹 ${text} · 原款`, baseName: `秋枫豹纹 ${text}`,
-        src: `./assets/${id}.png` };
+        src: `./assets/${id.replace(/^ive-/, 'ime-')}.png` };
     }
     return entries;
   }

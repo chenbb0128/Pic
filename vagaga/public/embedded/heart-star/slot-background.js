@@ -269,7 +269,7 @@
           const type = states[index]?.motif?.type || cfg.photoTypes?.[index] || cfg.slots[index].type;
           const heart = type === 'heart' || heartOnly(cfg.slots[index], states[index]);
           // Hearts are top-heavy: lift photos by 4% of the heart alone, never
-          // the I / ME / VE group. Recalculate safety around this visual center.
+          // the I / ME group. Recalculate safety around this visual center.
           let center = { x: region.x, y: region.y - (heart ? region.h * .04 : 0) };
           if (type === 'star' && !heart) {
             const body = safePhotoArea(mask, cfg.w, cfg.h, region, center, null, true);
@@ -507,9 +507,9 @@
       scaleRange.value = String((first.scale ?? 1) * 100);
       note.textContent = busy() ? '正在读取背景图片，完成后可导出…' :
         !selected.length ? '请先选择图案。' : mode.value === 'mixed' ? '所选图案背景不同，修改将批量应用。' :
-        mode.value === 'transparent' ? (values.every(bg => bg.keepLetters) ? '爱心底图透明，保留 I/VE 字母。上传头像后在原爱心位置等比显示，可缩放、移动。' : '已移除所选底图；保留字母的模板位置仅移除爱心。请从上方“上传照片”放入抠图，等比完整显示并保留透明边缘，不受“启用裁剪”影响；可缩放、移动。') :
+        mode.value === 'transparent' ? (values.every(bg => bg.keepLetters) ? '爱心底图透明，保留 I/ME 字母。上传头像后在原爱心位置等比显示，可缩放、移动。' : '已移除所选底图；保留字母的模板位置仅移除爱心。请从上方“上传照片”放入抠图，等比完整显示并保留透明边缘，不受“启用裁剪”影响；可缩放、移动。') :
         mode.value === 'outline' ? '已移除所选原花纹和字母，仅复用爱心、星星等外轮廓裁剪照片，不画边框。请从上方“上传照片”放入图片，可缩放、移动；不受其他裁剪形状影响。' :
-        mode.value === 'image' ? (first.image?.naturalWidth ? '新背景默认等比例铺满整个外轮廓，不保留旧花纹或内部镂空。可调整花纹大小和 X / Y，超出轮廓自动裁掉，照片保持不变；I ♥ ME / I ♥ VE 仅替换爱心，字母保持原色。' : '上传图片作为全新背景，仅复用原来的爱心、星星等外轮廓；I ♥ ME / I ♥ VE 的字母保持原色。') :
+        mode.value === 'image' ? (first.image?.naturalWidth ? '新背景默认等比例铺满整个外轮廓，不保留旧花纹或内部镂空。可调整花纹大小和 X / Y，超出轮廓自动裁掉，照片保持不变；I ♥ ME 仅替换爱心，字母保持原色。' : '上传图片作为全新背景，仅复用原来的爱心、星星等外轮廓；I ♥ ME 的字母保持原色。') :
         mode.value === 'color' ? `所选 ${selected.length} 个图案已换为纯色，原轮廓不变。` : '未启用，保留原图案。可多选后批量替换。';
     }
 

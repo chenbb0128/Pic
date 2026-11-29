@@ -8,10 +8,10 @@
           group: '奶油粉豹纹系列', src: `./assets/${id}.png?v=cream-pink-2` };
       }
     }
-    for (const [letters, text] of [['ime', 'I ♥ ME'], ['ive', 'I ♥ VE']]) {
+    for (const [letters, text] of [['ime', 'I ♥ ME'], ['ive', 'I ♥ ME']]) {
       const original = assets[`${letters}-rose`], id = `${letters}-cream-pink-leopard`;
       entries[id] = { ...original, name: `奶油粉豹纹 ${text} · 原款`, baseName: `奶油粉豹纹 ${text}`,
-        src: `./assets/${id}.png?v=cream-pink-2` };
+        src: `./assets/${id.replace(/^ive-/, 'ime-')}.png?v=cream-pink-2` };
     }
     return entries;
   }

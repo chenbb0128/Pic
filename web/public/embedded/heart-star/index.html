@@ -240,7 +240,7 @@ body{height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidd
   <div class="label">更换内置图案 <span class="small">全部图案可互换</span></div>
   <div class="selection-actions"><button type="button" class="btn" id="replaceHeartMotif">更换图案</button><button type="button" class="btn" id="restoreHeartMotif">恢复原图案</button></div>
   <p class="small" id="heartMotifSize" role="status" style="line-height:1.6"></p>
-  <p class="small" style="line-height:1.6">爱心、星星、圆形、方块及 I ♥ ME / I ♥ VE 全部可互换，不限大小款，可混合多选。超出原位置时等比缩小并居中，能放下则保持原尺寸，不拉伸、不放大。仅更换所选位置，自定义背景会移除，照片保留。</p>
+  <p class="small" style="line-height:1.6">爱心、星星、圆形、方块及 I ♥ ME 全部可互换，不限大小款，可混合多选。超出原位置时等比缩小并居中，能放下则保持原尺寸，不拉伸、不放大。仅更换所选位置，自定义背景会移除，照片保留。</p>
   <details><summary style="cursor:pointer">查看本模板图案尺寸</summary><p class="small">按当前输出宽高计算，单位 mm；为完整图案尺寸，不是照片框尺寸。</p><div id="heartTemplateSizeTable" style="max-height:320px;overflow:auto"></div></details>
  </div>
  <div class="hint">先在预览中选择图案，再选择照片或将图片拖入右侧预览区；只替换选中位置，其他图案不变。未启用裁剪时，照片等比完整放入图案内部的预设区域并留安全边距，可手动缩放、移动。多选可批量替换，点击“全选”后才替换全部。多张照片按选中位置的排版顺序循环填入。图片只在当前浏览器中处理，导入后默认补光 15%，可在“人像补光”中手动调节或恢复原图。</div>
@@ -251,7 +251,7 @@ body{height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidd
 </section>
 </main>
 <dialog class="custom-picker" id="customPicker" aria-labelledby="customPickerTitle"><div class="custom-picker-head"><strong id="customPickerTitle">选择完整图案</strong><button type="button" class="preview-tool" id="closeCustomPicker" aria-label="关闭图案选择">✕</button></div><div class="custom-picker-grid"></div></dialog>
-<script src="./slot-background.js?v=christmas-clip-1"></script>
+<script src="./slot-background.js?v=me-1"></script>
 <script src="./solid-background.js?v=solid-4"></script>
 <script src="./ai-cutout.js?v=watermark-1"></script>
 <script src="./photo-thumbnails.js?v=watermark-1"></script>
@@ -264,22 +264,22 @@ body{height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidd
 <script src="./row-layout.js?v=row-1"></script>
 <script src="./row-controls.js?v=row-1"></script>
 <script src="./template-motifs.js?v=macaron-mini-2"></script>
-<script src="./ive-motifs.js?v=ive-1"></script>
+<script src="./ive-motifs.js?v=me-1"></script>
 <script src="./brown-motifs.js?v=brown-2"></script>
 <script src="./pink-motifs.js?v=pink-stars-2"></script>
-<script src="./red-motifs.js?v=red-2"></script>
+<script src="./red-motifs.js?v=me-1"></script>
 <script src="./gold-leopard-motifs.js?v=gold-leopard-1"></script>
-<script src="./caramel-leopard-motifs.js?v=caramel-leopard-8"></script>
-<script src="./black-pink-leopard-motifs.js?v=black-pink-leopard-7"></script>
-<script src="./autumn-maple-leopard-motifs.js?v=autumn-maple-leopard-1"></script>
-<script src="./cream-pink-leopard-motifs.js?v=cream-pink-leopard-2"></script>
-<script src="./yellow-motifs.js?v=yellow-1"></script>
-<script src="./sky-blue-motifs.js?v=sky-blue-1"></script>
+<script src="./caramel-leopard-motifs.js?v=me-1"></script>
+<script src="./black-pink-leopard-motifs.js?v=me-1"></script>
+<script src="./autumn-maple-leopard-motifs.js?v=me-1"></script>
+<script src="./cream-pink-leopard-motifs.js?v=me-1"></script>
+<script src="./yellow-motifs.js?v=me-1"></script>
+<script src="./sky-blue-motifs.js?v=me-1"></script>
 <script src="./light-blue-motifs.js?v=light-blue-1"></script>
-<script src="./pattern-combos.js?v=patterns-2"></script>
+<script src="./pattern-combos.js?v=me-1"></script>
 <script src="./candy-motifs.js?v=candy-ime-2"></script>
 <script src="./party-motifs.js?v=party-1"></script>
-<script src="./heart-preset.js?v=strawberry-1"></script>
+<script src="./heart-preset.js?v=me-1"></script>
 <script src="./strawberry-template.js?v=8"></script>
 <script src="./christmas-template.js?v=3"></script>
 <script src="./template-link.js?v=1"></script>
@@ -653,7 +653,7 @@ function buildCustomLayout(rows,assets,widthMm,heightMm,minGap=20){
   row.items.forEach((item,column)=>{
    const asset=item.asset,pw=item.w,ph=item.h,x=left,y=top+(row.height-ph)/2,frame=asset.frame;
    placements.push({assetId:item.assetId,x,y,w:pw,h:ph,key:item.key});
-   slots.push({x:x+frame.x*pw,y:y+frame.y*ph,w:frame.w*pw,h:frame.h*ph,type:asset.type,assetId:item.assetId,key:item.key,row:row.index,column,...(['I ♥ ME 组合','I ♥ VE 组合'].includes(asset.group)?{backgroundPart:'heart'}:{})});
+   slots.push({x:x+frame.x*pw,y:y+frame.y*ph,w:frame.w*pw,h:frame.h*ph,type:asset.type,assetId:item.assetId,key:item.key,row:row.index,column,...(asset.group==='I ♥ ME 组合'?{backgroundPart:'heart'}:{})});
    left+=pw+gap;
   });
   top+=row.height+verticalGap;
@@ -693,7 +693,7 @@ templates[CUSTOM_TEMPLATE]={w:1440,h:2100,custom:true,slots:[],placements:[],bac
 function customAssetOptions(select,value){
  let label='',group;
  customAssetEntries().forEach(([id,asset])=>{if(asset.group!==label){label=asset.group;group=document.createElement('optgroup');group.label=label;select.append(group)}const option=document.createElement('option');option.value=id;option.textContent=asset.name;group.append(option)});
- select.value=value;
+ select.value=customAssets[value]?.legacyAlias?value.replace(/^ive-/, 'ime-'):value;
 }
 function customAction(label,action,content){const button=document.createElement('button');button.type='button';button.className='preview-tool';button.dataset.action=action;button.title=label;button.setAttribute('aria-label',label);button.innerHTML=content;return button}
 function nativeSizeLabel(asset){return `原尺寸 ${asset.nativeW.toFixed(2)} × ${asset.nativeH.toFixed(2)} mm`}
@@ -724,7 +724,7 @@ function renderCustomRows(){
  });
  document.getElementById('addCustomRow').disabled=customRows.length>=20;
 }
-function customAssetEntries(){const groups=[...new Set(Object.values(customAssets).map(asset=>asset.group))];return groups.flatMap(group=>Object.entries(customAssets).filter(([,asset])=>asset.group===group))}
+function customAssetEntries(){const groups=[...new Set(Object.values(customAssets).map(asset=>asset.group))];return groups.flatMap(group=>Object.entries(customAssets).filter(([,asset])=>!asset.legacyAlias&&asset.group===group))}
 function filterCustomPicker(predicate=()=>true,sizeLabel=nativeSizeLabel){
  const grid=customPicker.querySelector('.custom-picker-grid');let heading=null;
  for(const node of grid.children){if(node.classList.contains('custom-picker-group')){heading=node;heading.hidden=true;continue}const asset=customAssets[node.dataset.asset];node.hidden=!predicate(asset);node.querySelector('small').textContent=sizeLabel(asset);if(!node.hidden&&heading)heading.hidden=false}

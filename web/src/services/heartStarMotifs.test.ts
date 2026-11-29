@@ -744,9 +744,9 @@ describe('heart-star catalog and overflow details', () => {
     ['sky-blue-stripe-heart-small', 'rose-heart-small', '天蓝竖条纹爱心', '天蓝色款'],
     ['sky-blue-stripe-heart', 'rose-heart', '天蓝竖条纹爱心', '天蓝色款'],
     ['ime-sky-blue-polka', 'ime-rose', '天蓝波点 I ♥ ME', 'I ♥ ME 组合'],
-    ['ive-sky-blue-polka', 'ive-rose', '天蓝波点 I ♥ VE', 'I ♥ VE 组合'],
+    ['ive-sky-blue-polka', 'ive-rose', '天蓝波点 I ♥ ME', 'I ♥ ME 组合'],
     ['ime-sky-blue-stripe', 'ime-rose', '天蓝竖条纹 I ♥ ME', 'I ♥ ME 组合'],
-    ['ive-sky-blue-stripe', 'ive-rose', '天蓝竖条纹 I ♥ VE', 'I ♥ VE 组合'],
+    ['ive-sky-blue-stripe', 'ive-rose', '天蓝竖条纹 I ♥ ME', 'I ♥ ME 组合'],
   ])('offers %s with proportional artwork and photo geometry without altering existing motifs', async (id, originalId, label, group) => {
     const scope: any = {}
     const assets = JSON.parse(toolHtml.match(/const customAssets=(\{[^\n]+\});/)![1]!)
@@ -775,7 +775,7 @@ describe('heart-star catalog and overflow details', () => {
     ['yellow-polka-heart-small', 'rose-heart-small', '黄色波点爱心', '黄色款'],
     ['yellow-polka-heart', 'rose-heart', '黄色波点爱心', '黄色款'],
     ['ime-yellow-polka', 'ime-yellow-glow', '黄色波点 I ♥ ME', 'I ♥ ME 组合'],
-    ['ive-yellow-polka', 'ive-yellow-glow', '黄色波点 I ♥ VE', 'I ♥ VE 组合'],
+    ['ive-yellow-polka', 'ive-yellow-glow', '黄色波点 I ♥ ME', 'I ♥ ME 组合'],
   ])('offers %s with matching photo geometry and leaves other selected artwork unchanged', async (id, originalId, label, group) => {
     const scope: any = {}
     const assets = JSON.parse(toolHtml.match(/const customAssets=(\{[^\n]+\});/)![1]!)
@@ -804,25 +804,25 @@ describe('heart-star catalog and overflow details', () => {
     ['caramel-leopard-star-small', 'mint-star-small', '经典焦糖豹纹星星', '经典焦糖豹纹系列'],
     ['caramel-leopard-star', 'mint-star', '经典焦糖豹纹星星', '经典焦糖豹纹系列'],
     ['ime-caramel-leopard', 'ime-rose', '经典焦糖豹纹 I ♥ ME', 'I ♥ ME 组合'],
-    ['ive-caramel-leopard', 'ive-rose', '经典焦糖豹纹 I ♥ VE', 'I ♥ VE 组合'],
+    ['ive-caramel-leopard', 'ive-rose', '经典焦糖豹纹 I ♥ ME', 'I ♥ ME 组合'],
     ['black-pink-leopard-heart-small', 'rose-heart-small', '黑粉豹纹爱心', '黑粉豹纹系列'],
     ['black-pink-leopard-heart', 'rose-heart', '黑粉豹纹爱心', '黑粉豹纹系列'],
     ['black-pink-leopard-star-small', 'mint-star-small', '黑粉豹纹星星', '黑粉豹纹系列'],
     ['black-pink-leopard-star', 'mint-star', '黑粉豹纹星星', '黑粉豹纹系列'],
     ['ime-black-pink-leopard', 'ime-rose', '黑粉豹纹 I ♥ ME', 'I ♥ ME 组合'],
-    ['ive-black-pink-leopard', 'ive-rose', '黑粉豹纹 I ♥ VE', 'I ♥ VE 组合'],
+    ['ive-black-pink-leopard', 'ive-rose', '黑粉豹纹 I ♥ ME', 'I ♥ ME 组合'],
     ['autumn-maple-leopard-heart-small', 'rose-heart-small', '秋枫豹纹爱心', '秋枫豹纹系列'],
     ['autumn-maple-leopard-heart', 'rose-heart', '秋枫豹纹爱心', '秋枫豹纹系列'],
     ['autumn-maple-leopard-star-small', 'mint-star-small', '秋枫豹纹星星', '秋枫豹纹系列'],
     ['autumn-maple-leopard-star', 'mint-star', '秋枫豹纹星星', '秋枫豹纹系列'],
     ['ime-autumn-maple-leopard', 'ime-rose', '秋枫豹纹 I ♥ ME', 'I ♥ ME 组合'],
-    ['ive-autumn-maple-leopard', 'ive-rose', '秋枫豹纹 I ♥ VE', 'I ♥ VE 组合'],
+    ['ive-autumn-maple-leopard', 'ive-rose', '秋枫豹纹 I ♥ ME', 'I ♥ ME 组合'],
     ['cream-pink-leopard-heart-small', 'rose-heart-small', '奶油粉豹纹爱心', '奶油粉豹纹系列'],
     ['cream-pink-leopard-heart', 'rose-heart', '奶油粉豹纹爱心', '奶油粉豹纹系列'],
     ['cream-pink-leopard-star-small', 'mint-star-small', '奶油粉豹纹星星', '奶油粉豹纹系列'],
     ['cream-pink-leopard-star', 'mint-star', '奶油粉豹纹星星', '奶油粉豹纹系列'],
     ['ime-cream-pink-leopard', 'ime-rose', '奶油粉豹纹 I ♥ ME', 'I ♥ ME 组合'],
-    ['ive-cream-pink-leopard', 'ive-rose', '奶油粉豹纹 I ♥ VE', 'I ♥ VE 组合'],
+    ['ive-cream-pink-leopard', 'ive-rose', '奶油粉豹纹 I ♥ ME', 'I ♥ ME 组合'],
   ])('offers %s with existing geometry, transparent edges and selectable replacements', async (id, originalId, label, group) => {
     const scope: any = {}
     const assets = JSON.parse(toolHtml.match(/const customAssets=(\{[^\n]+\});/)![1]!)
@@ -830,12 +830,12 @@ describe('heart-star catalog and overflow details', () => {
     Object.assign(assets, scope.HeartStarIVE.register(assets))
     const before = structuredClone(assets)
     const [file, api, version] = id!.includes('cream-pink-leopard')
-      ? ['cream-pink-leopard-motifs.js', 'HeartStarCreamPinkLeopard', 'cream-pink-leopard-2']
+      ? ['cream-pink-leopard-motifs.js', 'HeartStarCreamPinkLeopard', 'me-1']
       : id!.includes('autumn-maple-leopard')
-      ? ['autumn-maple-leopard-motifs.js', 'HeartStarAutumnMapleLeopard', 'autumn-maple-leopard-1']
+      ? ['autumn-maple-leopard-motifs.js', 'HeartStarAutumnMapleLeopard', 'me-1']
       : id!.includes('black-pink-leopard')
-        ? ['black-pink-leopard-motifs.js', 'HeartStarBlackPinkLeopard', 'black-pink-leopard-7']
-        : ['caramel-leopard-motifs.js', 'HeartStarCaramelLeopard', 'caramel-leopard-8']
+        ? ['black-pink-leopard-motifs.js', 'HeartStarBlackPinkLeopard', 'me-1']
+        : ['caramel-leopard-motifs.js', 'HeartStarCaramelLeopard', 'me-1']
     new Function('globalThis', source(file!))(scope)
     const entries = scope[api!].register(assets)
     expect(Object.keys(entries)).toHaveLength(6)
@@ -911,7 +911,7 @@ describe('heart-star catalog and overflow details', () => {
   })
   it.each([
     ['ime-red-polka', 'ime-rose', '大红波点 I ♥ ME', 'I ♥ ME 组合'],
-    ['ive-red-polka', 'ive-rose', '大红波点 I ♥ VE', 'I ♥ VE 组合'],
+    ['ive-red-polka', 'ive-rose', '大红波点 I ♥ ME', 'I ♥ ME 组合'],
   ])('offers %s with unchanged letter-combination geometry and heart-only background replacement', async (id, originalId, label, group) => {
     const scope: any = {}
     const assets = JSON.parse(toolHtml.match(/const customAssets=(\{[^\n]+\});/)![1]!)
@@ -992,7 +992,7 @@ describe('heart-star catalog and overflow details', () => {
     }
     expect(assets).toEqual(before)
   })
-  it('adds matching I ♥ VE materials without overwriting I ♥ ME or changing their dimensions', () => {
+  it('keeps legacy IDs as ME aliases without overwriting canonical materials or changing their dimensions', () => {
     const global: any = {}
     new Function('globalThis', source('motif-catalog.js'))(global)
     new Function('globalThis', source('ive-motifs.js'))(global)
@@ -1003,9 +1003,9 @@ describe('heart-star catalog and overflow details', () => {
     expect(Object.keys(entries)).toHaveLength(originals.length)
     for (const [id, original] of originals as [string, any][]) {
       const variant = entries[id.replace(/^ime-/, 'ive-')]
-      expect(variant).toMatchObject({ group: 'I ♥ VE 组合', w: original.w, h: original.h,
+      expect(variant).toMatchObject({ group: 'I ♥ ME 组合', w: original.w, h: original.h,
         nativeW: original.nativeW, nativeH: original.nativeH, frame: original.frame })
-      expect(variant.name).toContain('I ♥ VE')
+      expect(variant.name).toContain('I ♥ ME')
       expect([...readFileSync(new URL(variant.src, directory)).subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10])
       expect(assets[id]).toBe(original)
     }

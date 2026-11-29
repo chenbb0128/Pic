@@ -7,10 +7,10 @@
         entries[id] = { ...original, name: `${label}爱心 · ${original.variant}`, baseName: `${label}爱心`,
           group: '天蓝色款', src: `./assets/${id}.png` };
       }
-      for (const [letters, text] of [['ime', 'I ♥ ME'], ['ive', 'I ♥ VE']]) {
+      for (const [letters, text] of [['ime', 'I ♥ ME'], ['ive', 'I ♥ ME']]) {
         const original = assets[`${letters}-rose`], id = `${letters}-sky-blue-${pattern}`;
         entries[id] = { ...original, name: `${label} ${text} · 原款`, baseName: `${label} ${text}`,
-          src: `./assets/${id}.png` };
+          src: `./assets/${id.replace(/^ive-/, 'ime-')}.png` };
       }
     }
     return entries;
