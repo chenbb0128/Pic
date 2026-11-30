@@ -26,6 +26,44 @@ type memoryStore struct {
 func newMemory() *memoryStore {
 	return &memoryStore{sessions: map[string]Session{}, assets: map[string]Asset{}, docs: map[string]Document{}}
 }
+
+func TestSharedTemplateRoutesRequireLibrarySession(t *testing.T) {
+	const origin = "https://example.com"
+	h, err := NewHandler(newMemory(), Options{Username: "staff", Password: "store-password-123", ToolPassword: "tool-password-123",
+		SessionKey: strings.Repeat("s", 32), Origin: origin, DataDir: t.TempDir(),
+		SharedTemplates: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(method, path, source, body string, cookies []*http.Cookie) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Origin", source)
+		for _, cookie := range cookies {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	const path = "/api/v1/shared-templates"
+	if w := request("GET", path, "", "", nil); w.Code != 401 {
+		t.Fatalf("anonymous list: %d", w.Code)
+	}
+	login := request("POST", "/api/v1/tool-session", origin, `{"password":"tool-password-123"}`, nil)
+	if login.Code != 200 {
+		t.Fatalf("login: %d %s", login.Code, login.Body)
+	}
+	cookies := login.Result().Cookies()
+	if w := request("POST", path, "https://other.example", "", cookies); w.Code != 403 {
+		t.Fatalf("cross-origin save: %d", w.Code)
+	}
+	for _, params := range [][3]string{{"GET", path, ""}, {"GET", path + "/id/background.png", ""}, {"POST", path, origin}} {
+		if w := request(params[0], params[1], params[2], "", cookies); w.Code != 204 {
+			t.Fatalf("authorized %s: %d", params[1], w.Code)
+		}
+	}
+}
 func (s *memoryStore) SaveSession(_ context.Context, key, credential string, expires time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

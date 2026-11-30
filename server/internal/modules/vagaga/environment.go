@@ -42,9 +42,7 @@ func FromEnvironment() (http.Handler, *sql.DB, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	bucket := env("PAIDAN_QINIU_BUCKET")
-	objects, err := newQiniuStore(env("PAIDAN_QINIU_ACCESS_KEY"), env("PAIDAN_QINIU_SECRET_KEY"), bucket,
-		env("PAIDAN_QINIU_UPLOAD_URL"), env("PAIDAN_QINIU_DOWNLOAD_URL"))
+	objects, err := qiniuFromEnvironment()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -52,7 +50,12 @@ func FromEnvironment() (http.Handler, *sql.DB, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return newHandler(devices, mysqlRepository{db}, objects, maxBytes, bucket), db, nil
+	return newHandler(devices, mysqlRepository{db}, objects, maxBytes, objects.bucket), db, nil
+}
+
+func qiniuFromEnvironment() (*qiniuStore, error) {
+	return newQiniuStore(env("PAIDAN_QINIU_ACCESS_KEY"), env("PAIDAN_QINIU_SECRET_KEY"), env("PAIDAN_QINIU_BUCKET"),
+		env("PAIDAN_QINIU_UPLOAD_URL"), env("PAIDAN_QINIU_DOWNLOAD_URL"))
 }
 
 func (m mysqlRepository) ready(ctx context.Context) error {

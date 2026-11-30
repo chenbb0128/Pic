@@ -92,7 +92,18 @@ func NewAPI(cfg config.Config, logger *slog.Logger) (*API, error) {
 	if db != nil {
 		sqlDB = db.SQL
 	}
-	libraryHandler, err := library.FromEnvironment(sqlDB)
+	vagagaHandler, vagagaDB, err := vagaga.FromEnvironment()
+	if err != nil {
+		logger.Error("vagaga configuration unavailable", "error", err)
+		vagagaHandler = http.HandlerFunc(vagaga.Unavailable)
+	}
+	sharedTemplates, templateDB := vagaga.WebTemplatesFromEnvironment(vagagaDB, func(err error) {
+		logger.Error("shared templates", "error", err)
+	})
+	if templateDB != nil {
+		vagagaDB = templateDB
+	}
+	libraryHandler, err := library.FromEnvironment(sqlDB, sharedTemplates)
 	if err != nil {
 		if db != nil {
 			_ = db.Close()
@@ -100,12 +111,10 @@ func NewAPI(cfg config.Config, logger *slog.Logger) (*API, error) {
 		if redis != nil {
 			_ = redis.Close()
 		}
+		if vagagaDB != nil {
+			_ = vagagaDB.Close()
+		}
 		return nil, err
-	}
-	vagagaHandler, vagagaDB, err := vagaga.FromEnvironment()
-	if err != nil {
-		logger.Error("vagaga configuration unavailable", "error", err)
-		vagagaHandler = http.HandlerFunc(vagaga.Unavailable)
 	}
 	api := &API{database: db, redis: redis, vagagaDB: vagagaDB}
 	router, err := httpapi.NewRouter(httpapi.RouterOptions{

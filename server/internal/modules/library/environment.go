@@ -20,7 +20,7 @@ func picWishKey() string {
 }
 
 // Credentials intentionally stay outside the base config's logging summary.
-func FromEnvironment(db *sql.DB) (http.Handler, error) {
+func FromEnvironment(db *sql.DB, sharedTemplates http.Handler) (http.Handler, error) {
 	if os.Getenv("PIC_LIBRARY_ENABLED") != "true" {
 		return nil, nil
 	}
@@ -40,6 +40,6 @@ func FromEnvironment(db *sql.DB) (http.Handler, error) {
 		}
 		picWishDailyLimit = limit
 	}
-	return NewHandler(&MySQLStore{DB: db}, Options{Username: os.Getenv("PIC_USERNAME"), Password: os.Getenv("PIC_PASSWORD"), ToolPassword: os.Getenv("PIC_TOOL_PASSWORD"), SessionKey: os.Getenv("PIC_SESSION_KEY"), Origin: origin, DataDir: os.Getenv("PIC_DATA_DIR"), SecureCookie: secure,
+	return NewHandler(&MySQLStore{DB: db}, Options{SharedTemplates: sharedTemplates, Username: os.Getenv("PIC_USERNAME"), Password: os.Getenv("PIC_PASSWORD"), ToolPassword: os.Getenv("PIC_TOOL_PASSWORD"), SessionKey: os.Getenv("PIC_SESSION_KEY"), Origin: origin, DataDir: os.Getenv("PIC_DATA_DIR"), SecureCookie: secure,
 		PicWishAPIKey: picWishKey(), PicWishURL: os.Getenv("PIC_PICWISH_API_URL"), PicWishDailyLimit: picWishDailyLimit})
 }

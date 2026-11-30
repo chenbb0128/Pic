@@ -27,6 +27,7 @@ import (
 const cookieName = "pic_session"
 
 type Options struct {
+	SharedTemplates                                 http.Handler
 	Username, Password, SessionKey, Origin, DataDir string
 	ToolPassword                                    string
 	SecureCookie                                    bool
@@ -91,6 +92,10 @@ func NewHandler(store Store, opts Options) (http.Handler, error) {
 	mux.HandleFunc("GET /api/v1/assets/{id}", h.download)
 	mux.HandleFunc("POST /api/v1/photos/cutout", h.cutout)
 	mux.HandleFunc("POST /api/v1/photos/remove-watermark", h.removeWatermark)
+	if opts.SharedTemplates != nil {
+		mux.Handle("/api/v1/shared-templates", opts.SharedTemplates)
+		mux.Handle("/api/v1/shared-templates/", opts.SharedTemplates)
+	}
 	for _, collection := range []string{"projects", "templates"} {
 		kind := strings.TrimSuffix(collection, "s")
 		prefix := "/api/v1/" + collection
