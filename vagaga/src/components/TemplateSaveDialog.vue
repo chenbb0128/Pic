@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
-import { editSavedTemplate, saveTemplate } from '../lib/tauri'
+import { editSavedTemplate, publishTemplate, saveTemplate } from '../lib/tauri'
 import { loadInfo, toast, useOrdersStore } from '../stores/orders'
 import type { TemplateDraft, TemplateInfo } from '../types'
 
@@ -43,7 +43,7 @@ function close() {
   if (!saving.value) dialog.value?.close()
 }
 
-async function save() {
+async function save(share = false) {
   if (saving.value || !capture) return
   const templateCode = code.value.trim().toUpperCase()
   const templateName = name.value.trim()
@@ -54,11 +54,18 @@ async function save() {
   saving.value = true
   error.value = ''
   try {
-    if (editingId.value) {
-      await editSavedTemplate({ ...capture(), id: editingId.value, name: templateName })
-      toast('ok', `模板 ${templateCode} 修改已保存（如需跨设备生效请点击共享模板）。`)
+    const draft = capture()
+    const saved = editingId.value
+      ? await editSavedTemplate({ ...draft, id: editingId.value, name: templateName })
+      : await saveTemplate({ ...draft, code: templateCode, name: templateName })
+    if (share) {
+      try {
+        await publishTemplate(saved.webId)
+        toast('ok', `模板 ${templateCode} 已保存并共享。`)
+      } catch (reason) {
+        toast('error', `模板 ${templateCode} 已保存到本机。共享失败，可在模板中心重试：${reason}`)
+      }
     } else {
-      await saveTemplate({ ...capture(), code: templateCode, name: templateName })
       toast('ok', '模板已保存到本机。')
     }
     dialog.value?.close()
@@ -76,7 +83,7 @@ defineExpose({ open, openEdit })
 
 <template>
   <dialog ref="dialog" class="saveDialog" :aria-label="editingId ? '保存模板修改' : '保存模板'" @cancel.prevent="close">
-    <form class="grid gap-3" @submit.prevent="save">
+    <form class="grid gap-3" @submit.prevent="save()">
       <h2 class="m-0 text-base font-semibold">{{ editingId ? '保存模板修改' : '保存模板' }}</h2>
       <label class="grid gap-1">
         <span>模板名称</span>
@@ -89,7 +96,8 @@ defineExpose({ open, openEdit })
       <p v-if="error" class="m-0 text-destructive" role="alert">{{ error }}</p>
       <div class="flex justify-end gap-2">
         <Button type="button" variant="outline" :disabled="saving" @click="close">取消</Button>
-        <Button type="submit" :disabled="saving">{{ saving ? '正在保存…' : (editingId ? '保存修改' : '保存模板') }}</Button>
+        <Button type="submit" variant="outline" :disabled="saving">保存本机</Button>
+        <Button type="button" :disabled="saving" @click="save(true)">{{ saving ? '正在保存…' : '保存并共享' }}</Button>
       </div>
     </form>
   </dialog>

@@ -198,13 +198,13 @@ impl TemplateIndex {
     }
 
     pub(crate) async fn write(
-        &mut self, storage: &str, template: &crate::templates::SavedTemplate, exists: bool,
+        &mut self, storage: &str, template: &crate::templates::SavedTemplate, expected_version: Option<i64>,
     ) -> Result<(), String> {
-        if exists {
+        if let Some(expected_version) = expected_version {
             self.0.exec_drop(
                 "UPDATE templates
                  SET name=?,width=?,height=?,dpi=?,layout=?,enabled=?,updated_at=?,background_key=?,preview_key=?
-                 WHERE storage_id=? AND id=? AND updated_at<=?",
+                 WHERE storage_id=? AND id=? AND updated_at=?",
                 (
                     &template.name,
                     template.width,
@@ -217,12 +217,10 @@ impl TemplateIndex {
                     template.preview_key(),
                     storage,
                     &template.id,
-                    template.updated_at,
+                    expected_version,
                 ),
             ).await.map_err(mysql_error)?;
-            if self.0.affected_rows() == 0
-                && self.get(storage, &template.id).await?.is_none_or(|current| current.updated_at > template.updated_at)
-            {
+            if self.0.affected_rows() == 0 {
                 return Err(format!("共享模板 {} 已变化，请先同步模板。", template.code));
             }
             return Ok(());

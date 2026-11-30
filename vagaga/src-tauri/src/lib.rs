@@ -155,6 +155,7 @@ pub fn run() {
             templates::update_template,
             templates::publish_template,
             templates::sync_templates,
+            templates::restore_shared_template,
             commands::copy_image_to_clipboard,
             commands::copy_order_number,
             commands::make_page,

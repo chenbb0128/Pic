@@ -298,6 +298,10 @@ export function publishTemplate(id: string): Promise<void> {
   return invoke('publish_template', { id })
 }
 
+export function restoreSharedTemplate(id: string): Promise<void> {
+  return invoke('restore_shared_template', { id })
+}
+
 export function syncTemplates(): Promise<{ updated: number; errors: string[] }> {
   return invoke('sync_templates')
 }

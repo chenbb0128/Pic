@@ -6,7 +6,7 @@ import OptionSelect from '../components/OptionSelect.vue'
 import TemplateSaveDialog from '../components/TemplateSaveDialog.vue'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
-import { assetUrl, publishTemplate, syncTemplates, updateTemplate } from '../lib/tauri'
+import { assetUrl, publishTemplate, restoreSharedTemplate, syncTemplates, updateTemplate } from '../lib/tauri'
 import { connectTemplateEditor } from '../lib/template-editor'
 import { loadInfo, toast, useOrdersStore } from '../stores/orders'
 import type { TemplateInfo } from '../types'
@@ -149,6 +149,15 @@ function share(item: TemplateInfo) {
   })
 }
 
+function restore(item: TemplateInfo) {
+  if (!window.confirm(`用共享库的 ${item.code} 覆盖本机模板？请先复制需要保留的修改。`)) return
+  void run('sync', async () => {
+    await restoreSharedTemplate(item.webId)
+    await loadInfo()
+    toast('ok', `已恢复共享模板 ${item.code}。`)
+  })
+}
+
 function sync() {
   void run('sync', async () => {
     const result = await syncTemplates()
@@ -215,6 +224,7 @@ watch(templates, catalog => {
                       {{ template.enabled === false ? '重新启用' : '停用模板' }}
                     </DropdownMenuItem>
                     <DropdownMenuItem class="menuItem" @select="share(template)">共享模板</DropdownMenuItem>
+                    <DropdownMenuItem class="menuItem" @select="restore(template)">恢复共享版本</DropdownMenuItem>
                   </template>
                 </DropdownMenuContent>
               </DropdownMenuPortal>

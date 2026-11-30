@@ -81,6 +81,11 @@ pub(crate) struct SavedTemplate {
 }
 
 impl SavedTemplate {
+    fn same_version(&self, other: &Self) -> bool {
+        self.updated_at == other.updated_at && self.image_rev == other.image_rev
+            && self.name == other.name && self.enabled == other.enabled
+    }
+
     fn dto(&self, root: &Path) -> TemplateDto {
         let rev_preview = if self.image_rev != self.id {
             let p = image_path(root, &self.id, &format!("preview_{}.webp", self.image_rev));
@@ -163,6 +168,10 @@ pub(crate) fn init(conn: &Connection) -> rusqlite::Result<()> {
             width REAL NOT NULL, height REAL NOT NULL, dpi INTEGER NOT NULL,
             layout TEXT NOT NULL, enabled BOOLEAN NOT NULL, updated_at INTEGER NOT NULL,
             image_rev TEXT
+        );
+        CREATE TABLE IF NOT EXISTS template_shared_versions (
+            storage TEXT NOT NULL, id TEXT NOT NULL, version INTEGER NOT NULL,
+            PRIMARY KEY(storage,id)
         );",
     )?;
     let has_rev: bool = conn.query_row(
@@ -233,6 +242,32 @@ fn code_owner(store: &Store, code: &str) -> Result<Option<String>, String> {
         })
         .optional()
         .map_err(display)
+}
+
+fn shared_version(store: &Store, target: &str, id: &str) -> Result<Option<i64>, String> {
+    store.conn.lock().expect("store mutex poisoned").query_row(
+        "SELECT version FROM template_shared_versions WHERE storage=?1 AND id=?2",
+        params![target, id], |row| row.get(0),
+    ).optional().map_err(display)
+}
+
+fn record_shared_version(store: &Store, target: &str, template: &SavedTemplate) -> Result<(), String> {
+    store.conn.lock().expect("store mutex poisoned").execute(
+        "INSERT INTO template_shared_versions(storage,id,version) VALUES(?1,?2,?3)
+         ON CONFLICT(storage,id) DO UPDATE SET version=excluded.version",
+        params![target, template.id, template.updated_at],
+    ).map_err(display)?;
+    Ok(())
+}
+
+fn remember_edit_base(store: &Store, root: &Path, template: &SavedTemplate) -> Result<(), String> {
+    // Older clients did not track the version observed before editing.
+    let Ok(Some(target)) = Backend::configured_target(store, root) else { return Ok(()) };
+    store.conn.lock().expect("store mutex poisoned").execute(
+        "INSERT OR IGNORE INTO template_shared_versions(storage,id,version) VALUES(?1,?2,?3)",
+        params![target, template.id, template.updated_at],
+    ).map_err(display)?;
+    Ok(())
 }
 
 fn save_record(store: &Store, template: &SavedTemplate) -> Result<(), String> {
@@ -493,6 +528,7 @@ fn edit_local(
     input: EditTemplateInput,
 ) -> Result<TemplateDto, String> {
     let existing = local(store, &input.id)?.ok_or("找不到自定义模板。")?;
+    remember_edit_base(store, root, &existing)?;
     let next_rev = crate::store::random_hex_pub(16);
     let template = SavedTemplate {
         id: existing.id,
@@ -547,6 +583,7 @@ pub(crate) async fn update_template(
 ) -> Result<TemplateDto, String> {
     let _operation = state.workflow_operations.lock().await;
     let mut template = local(&state.store, &id)?.ok_or("找不到自定义模板。")?;
+    remember_edit_base(&state.store, &state.data_root, &template)?;
     template.name = normalize_name(&name)?;
     template.enabled = enabled;
     template.updated_at = now().max(template.updated_at.saturating_add(1));
@@ -563,7 +600,7 @@ pub(crate) async fn publish_template(state: State<'_, AppState>, id: String) -> 
 }
 
 async fn publish(state: &AppState, backend: &Backend, id: &str) -> Result<(), String> {
-    let template = local(&state.store, id)?.ok_or("找不到自定义模板。")?;
+    let mut template = local(&state.store, id)?.ok_or("找不到自定义模板。")?;
     template.validate()?;
     let target = backend.target();
     let mut index = mysql::connect_template_index(&state.data_root).await?;
@@ -572,18 +609,24 @@ async fn publish(state: &AppState, backend: &Backend, id: &str) -> Result<(), St
         if previous.id != id {
             return Err(format!("共享目录已有规格 {}。", template.code));
         }
-        if previous.updated_at > template.updated_at {
-            return Err(format!("共享模板 {} 已更新，请先同步模板。", template.code));
+        if template.same_version(previous) {
+            return record_shared_version(&state.store, &target, &template);
+        }
+        if shared_version(&state.store, &target, id)? != Some(previous.updated_at) {
+            return Err(format!("共享模板 {} 已变化，本机修改已保留。可复制模板另存，或从共享库恢复。", template.code));
+        }
+        template.updated_at = template.updated_at.max(previous.updated_at.saturating_add(1));
+    }
+    if previous.as_ref().is_none_or(|item| item.image_rev != template.image_rev) {
+        for name in [BACKGROUND, PREVIEW] {
+            let path = image_path(&state.data_root, id, name);
+            let bytes = tokio::fs::read(path).await.map_err(display)?;
+            backend.put_template_image(&template.image_rev, name, bytes).await?;
         }
     }
-    for name in [BACKGROUND, PREVIEW] {
-        let path = image_path(&state.data_root, id, name);
-        let bytes = tokio::fs::read(path).await.map_err(display)?;
-        backend
-            .put_template_image(&template.image_rev, name, bytes)
-            .await?;
-    }
-    index.write(&target, &template, previous.is_some()).await
+    index.write(&target, &template, previous.map(|item| item.updated_at)).await?;
+    save_record(&state.store, &template)?;
+    record_shared_version(&state.store, &target, &template)
 }
 
 async fn import_one(
@@ -591,20 +634,37 @@ async fn import_one(
     backend: &Backend,
     template: SavedTemplate,
 ) -> Result<bool, String> {
+    import_template(state, backend, template, false).await
+}
+
+async fn import_template(
+    state: &AppState,
+    backend: &Backend,
+    template: SavedTemplate,
+    replace_local: bool,
+) -> Result<bool, String> {
     template.validate()?;
     if code_owner(&state.store, &template.code)?.is_some_and(|owner| owner != template.id) {
         return Err("本机已有同编号的其他模板。".into());
     }
     let current = local(&state.store, &template.id)?;
+    let target = backend.target();
+    if let Some(item) = &current {
+        if !replace_local && !item.same_version(&template) {
+            let version = shared_version(&state.store, &target, &template.id)?;
+            if version.is_some_and(|version| item.updated_at != version) ||
+                (version.is_none() && item.updated_at >= template.updated_at) {
+                if version == Some(template.updated_at) { return Ok(false); }
+                return Err("本机有未共享的修改，可复制模板另存，或从共享库恢复。".into());
+            }
+        }
+    }
     let ready = has_images(&state.data_root, &template.id);
     let rev_changed = current
         .as_ref()
         .is_some_and(|item| item.image_rev != template.image_rev);
-    if current
-        .as_ref()
-        .is_some_and(|item| item.updated_at >= template.updated_at && !rev_changed)
-        && ready
-    {
+    if ready && current.as_ref().is_some_and(|item| item.same_version(&template)) {
+        record_shared_version(&state.store, &target, &template)?;
         return Ok(false);
     }
     if !ready || rev_changed {
@@ -624,13 +684,18 @@ async fn import_one(
             &preview,
         )?;
     }
-    if current
-        .as_ref()
-        .is_none_or(|item| item.updated_at < template.updated_at || rev_changed)
-    {
-        save_record(&state.store, &template)?;
-    }
+    save_record(&state.store, &template)?;
+    record_shared_version(&state.store, &target, &template)?;
     Ok(true)
+}
+
+#[tauri::command]
+pub(crate) async fn restore_shared_template(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let _operation = state.workflow_operations.lock().await;
+    let backend = crate::workflow::selected(&state)?;
+    let mut index = mysql::connect_template_index(&state.data_root).await?;
+    let template = index.get(&backend.target(), &id).await?.ok_or("共享库中还没有这个模板。")?;
+    import_template(&state, &backend, template, true).await.map(|_| ())
 }
 
 pub(crate) async fn sync_shared_quiet(state: &AppState, backend: &Backend) -> usize {
@@ -801,6 +866,32 @@ mod tests {
         assert!(save_local(&store, dir.path(), input).is_err());
         assert!(local_list(&store).unwrap().is_empty());
         assert!(!dir.path().join("templates").exists());
+    }
+
+    #[tokio::test]
+    async fn sync_preserves_local_changes_after_a_concurrent_shared_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = workstation(dir.path());
+        let saved = save_local(&state.store, &state.data_root, template_input("A14")).unwrap();
+        let id = saved.web_id;
+        let config = crate::cloud::CloudConfig {
+            endpoint: "http://127.0.0.1:1".into(),
+            bucket: "fixture".into(),
+            access_key: "test".into(),
+            secret_key: "test".into(),
+            ..Default::default()
+        };
+        let backend = Backend::Nas(config.clone(), config.client().unwrap());
+        let mut remote = local(&state.store, &id).unwrap().unwrap();
+        record_shared_version(&state.store, &backend.target(), &remote).unwrap();
+        let mut local_edit = local(&state.store, &id).unwrap().unwrap();
+        local_edit.name = "本机修改".into();
+        local_edit.updated_at += 1;
+        save_record(&state.store, &local_edit).unwrap();
+        remote.name = "网页修改".into();
+        remote.updated_at += 1;
+        assert!(import_one(&state, &backend, remote).await.is_err());
+        assert_eq!(local(&state.store, &id).unwrap().unwrap().name, "本机修改");
     }
 
     #[tokio::test]

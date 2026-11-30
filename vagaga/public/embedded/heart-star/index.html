@@ -354,6 +354,7 @@ body{height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidd
 <script src="./cloud-snapshot.js?v=cloud-1"></script>
 <script src="./cloud-editor.js?v=photo-lighting-2"></script>
 <script src="./cloud-state.js?v=cloud-2"></script>
+<script src="./template-draft.js?v=1"></script>
 <script src="./cloud-library.js?v=tool-session-1"></script>
 <script>
 const templateSources={"模板混合.png":"./assets/2561b63dada0b6cad889.png","模板爱心.png":"./assets/24f04555370fa8156a2f.png","模板粉色.png":"./assets/55541387191da454ff80.png","模板蓝色.png":"./assets/6cc0d5693e698afad67e.png","模板黄色.png":"./assets/d4b5365aef3e80d8bdd3.png","波点圆形.png":"./assets/7cbd4eac0cf3fa069115.png","波点爱心.png":"./assets/2fa2bc82b6db18b98fcc.png","豹纹星星.png":"./assets/0e00c7263d8ef3613332.png"};
@@ -1098,50 +1099,10 @@ function captureDesktopTemplate(){
  if(cfg.text)throw new Error('请选择可以填入照片的排版。');
  if(!selectionBoard().ready||!dimensions)throw new Error('请等当前版式生成完成后再保存。');
  const source=motifEditor.source(cfg.custom?cfg.background:base);
- const canvasBackground=document.createElement('canvas');
- canvasBackground.width=cfg.w;canvasBackground.height=cfg.h;
- const paint=canvasBackground.getContext('2d');
- // Bake replaced artwork and imported backgrounds into the one template PNG.
- const baking=states.map(state=>state.background?.type==='image'&&state.background.image?state:{motif:state.motif});
- HeartStarBackground.drawTemplate(paint,cfg,source,baking);
- const regions=HeartStarBackground.regions(cfg,source,states);
- baking.forEach((state,index)=>{
-  const area=regions[index];
-  if(state.background&&area)HeartStarBackground.draw(paint,state,area.x,area.y,area.w,area.h,source);
- });
- const areas=states.some((state,i)=>state.motif||baking[i].background)?HeartStarBackground.photoAreas(cfg,source,states):[];
- const slots=cfg.slots.map((slot,i)=>{
-  const state=states[i],motif=state.motif;
-  const saved={...slot};
-  if(motif){
-   Object.assign(saved,motif.frame,{type:motif.type,backgroundPart:motif.backgroundPart,bottom:motif.backgroundPart==='heart'});
-   delete saved.photoArea;
-  }
-  if((motif||baking[i].background)&&!state.clip&&!HeartStarBackground.photoOnly(state)&&areas[i]){
-   const {x,y,w,h}=areas[i];saved.photoArea={x,y,w,h};
-  }
-  return saved;
- });
- const template={w:cfg.w,h:cfg.h,slots,placements:cfg.placements,contentOffsetX:cfg.contentOffsetX,
-  motifSlots:motifEditor.catalog(),photoTypes:cfg.photoTypes,custom:!!cfg.custom,notice:cfg.notice};
- const layout={template,states:states.map((state,i)=>{
-  const {size,dx,dy,shape,clip,imageScale,imageDx,imageDy}=state;
-  const background=!baking[i].background&&state.background?
-   {type:state.background.type,color:state.background.color,keepLetters:state.background.keepLetters,photoBaseSize:state.background.photoBaseSize}:undefined;
-  return {size,dx,dy,shape,clip,imageScale,imageDx,imageDy,background};
- }),...(cfg.custom?{customRows}:{})};
- HeartStarCloudEditor.validate({...layout,template:{...layout.template,image:{naturalWidth:cfg.w,naturalHeight:cfg.h}},
-  settings:{width:dimensions.w,height:dimensions.h,dpi:dimensions.dpi},photos:states.map(()=>null)},customAssets);
- // Capture the artwork only. The content rectangle excludes the order-number strip.
- const preview=document.createElement('canvas'),d=renderConfig();
- const ratio=Math.min(1,480/Math.max(d.contentPxW,d.contentPxH));
- preview.width=Math.max(1,Math.round(d.contentPxW*ratio));preview.height=Math.max(1,Math.round(d.contentPxH*ratio));
- try{
-  draw(false,false,false,false);
-  preview.getContext('2d').drawImage(canvas,0,0,d.contentPxW,d.contentPxH,0,0,preview.width,preview.height);
- }finally{draw()}
- return {width:dimensions.w,height:dimensions.h,dpi:dimensions.dpi,layout:JSON.parse(JSON.stringify(layout)),
-  backgroundB64:canvasBackground.toDataURL('image/png').split(',')[1],previewB64:preview.toDataURL('image/webp',.88).split(',')[1]};
+ const {layout,background}=HeartStarTemplateDraft.capture({cfg,dimensions,source,states,catalog:motifEditor.catalog(),customRows,assets:customAssets});
+ const preview=HeartStarTemplateDraft.preview(canvas,renderConfig(),()=>draw(false,false,false,false),()=>draw());
+ return {width:dimensions.w,height:dimensions.h,dpi:dimensions.dpi,layout,
+  backgroundB64:background.toDataURL('image/png').split(',')[1],previewB64:preview.toDataURL('image/webp',.88).split(',')[1]};
 }
 async function loadDesktopTemplate(id,{keepPhotos=false,reset=false}={}){
  if(!reset&&activeTemplateName===id&&window.__picTemplateLoaded)return;

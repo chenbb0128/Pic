@@ -109,5 +109,20 @@ MySQL 保存订单、备注、规格、制作状态和图片路径。共享存�
 单文件上限为 100 MiB。千帆明确返回缩略图时，需重新取得原图后制作或上传。
 只同步启用七牛之后创建的素材，旧订单和原文件继续留在各自原位置。
 已接入的目录关掉七牛并重启后进入本地模式。切换新的业务空间使用单独的
-EXE 和 `data/` 目录。制作端同步同一业务空间时，模板图片来自 EXE，
-两端需要使用匹配的模板版本。
+EXE 和 `data/` 目录。内置模板图片随 EXE 发布。
+
+### 网页与 PC 共用模板
+
+服务端启用 `PIC_LIBRARY_ENABLED`，并让 `PAIDAN_MYSQL_DSN` 与 PC 的共享数据库指向同一个库。
+
+- **MinIO**：按 `.env.example` 填写 `PIC_SHARED_TEMPLATE_MINIO_*`，使用 PC 共享模板所在的 Bucket。
+  如果 Go 服务连接 MinIO 的地址和 PC 填写的地址不同，另填 `PIC_SHARED_TEMPLATE_MINIO_PC_ENDPOINT` 为 PC 的完整地址。
+  服务端凭据只需允许读写该 Bucket 下的 `templates/`。
+- **七牛**：启用 `PAIDAN_ENABLED`，设置 `PIC_SHARED_TEMPLATE_WORKSPACE` 为 PC 使用的工作空间。
+  若七牛 API 地址和 `PIC_ORIGIN` 不同，设置 `PIC_SHARED_TEMPLATE_PAIDAN_URL` 为 PC 使用的完整地址。
+
+在服务端 `server/` 执行 `go run ./cmd/migrate -target vagaga -command up`，再启动服务。
+
+网页在爱心星星编辑器打开「网页与 PC 共用模板」。PC 在模板中心「保存并共享」，或将
+本机已有模板点「共享模板」。网页保存后，PC 可点「同步模板」或等待自动同步。
+原网页模板可先打开，再通过共用模板入口另存并分配 A 编号。
