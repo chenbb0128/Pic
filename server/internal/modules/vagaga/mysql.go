@@ -3,7 +3,11 @@ package vagaga
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"regexp"
@@ -23,6 +27,15 @@ func OpenDatabase(dsn string) (*sql.DB, error) {
 		return nil, errors.New("paidan MySQL DSN must name an explicit database")
 	}
 	cfg.ParseTime = true
+	if pin := env("PAIDAN_MYSQL_TLS_CERT_SHA256"); pin != "" {
+		if cfg.TLSConfig != "true" || cfg.AllowFallbackToPlaintext {
+			return nil, errors.New("a pinned paidan MySQL certificate requires mandatory TLS")
+		}
+		cfg.TLS, err = pinnedDatabaseTLS(pin)
+		if err != nil {
+			return nil, err
+		}
+	}
 	cfg.Loc = time.UTC
 	if cfg.Params == nil {
 		cfg.Params = make(map[string]string)
@@ -38,6 +51,32 @@ func OpenDatabase(dsn string) (*sql.DB, error) {
 	db.SetMaxIdleConns(4)
 	db.SetConnMaxLifetime(30 * time.Minute)
 	return db, nil
+}
+
+func pinnedDatabaseTLS(pin string) (*tls.Config, error) {
+	want, err := hex.DecodeString(pin)
+	if err != nil || len(want) != sha256.Size {
+		return nil, errors.New("invalid paidan MySQL certificate fingerprint")
+	}
+	return &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		// The explicit leaf pin authenticates legacy MySQL certificates without DNS names.
+		InsecureSkipVerify: true,
+		VerifyConnection: func(state tls.ConnectionState) error {
+			if len(state.PeerCertificates) == 0 {
+				return errors.New("missing paidan MySQL certificate")
+			}
+			leaf := state.PeerCertificates[0]
+			actual := sha256.Sum256(leaf.Raw)
+			if !bytes.Equal(actual[:], want) {
+				return errors.New("paidan MySQL certificate fingerprint mismatch")
+			}
+			trusted := x509.NewCertPool()
+			trusted.AddCert(leaf)
+			_, err := leaf.Verify(x509.VerifyOptions{Roots: trusted})
+			return err
+		},
+	}, nil
 }
 
 func (m mysqlRepository) createSession(ctx context.Context, device Device, candidate storedSession) (storedSession, error) {
