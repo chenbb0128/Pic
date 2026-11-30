@@ -145,7 +145,7 @@ describe('heart-star template switching', () => {
     const { env } = setup()
     env.CUSTOM_TEMPLATE = 'custom'
     env.sel.value = 'custom'
-    env.templates.custom = { slots: [], savedStates: [] }
+    env.templates.custom = { custom: true, slots: [], savedStates: [] }
     env.replacedPhotos.clear()
     const layout = { w: 1440, h: 2100, slots: [0, 1, 2, 3].map(key => ({ key })), placements: [] }
     Object.assign(env, {
