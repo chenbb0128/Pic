@@ -1,5 +1,5 @@
 import type { PaperSize, Placement } from './layout'
-import { clampPaperPosition, PAPER_MARGIN_MM } from './paperBounds'
+import { clampPaperPosition, DEFAULT_PAPER_MARGIN_MM, outsidePaperMargin } from './paperBounds'
 import { findSpacingConflict, type PlacementContour } from './patternSpacing'
 
 interface PointMm { xMm: number; yMm: number }
@@ -18,6 +18,7 @@ export function selectPlacementsInBox(placements: Placement[], start: PointMm, e
 }
 
 export function distributePlacements(placements: Placement[], indices: number[], axis: 'x' | 'y', paper: PaperSize, lockedCount = 0, contourFor?: PlacementContour): Placement[] {
+  const marginMm = paper.marginMm ?? DEFAULT_PAPER_MARGIN_MM
   const selected = [...new Set(indices)]
   if (selected.some(index => !Number.isInteger(index) || !placements[index])) throw new Error('选区已变化，请重新框选图片。')
   if (selected.some(index => index < lockedCount)) throw new Error('锁定组需先解锁后再进行等间距排列。')
@@ -43,46 +44,46 @@ export function distributePlacements(placements: Placement[], indices: number[],
   const selectedSet = new Set(selected)
   for (const index of selected) {
     const slot = result[index]!
-    if (slot.xMm < PAPER_MARGIN_MM - 1e-6 || slot.yMm < PAPER_MARGIN_MM - 1e-6 ||
-      slot.xMm + slot.widthMm > paper.widthMm - PAPER_MARGIN_MM + 1e-6 ||
-      slot.yMm + slot.heightMm > paper.heightMm - PAPER_MARGIN_MM + 1e-6) throw new Error('排列后会超出 4mm 留边，请调整选区。')
+    if (outsidePaperMargin(slot, paper)) throw new Error(`排列后会超出 ${marginMm}mm 留边，请调整选区。`)
   }
   if (findSpacingConflict(result, contourFor, selectedSet)) throw new Error('排列后会与其他图案重叠，请先调整位置。')
   return result
 }
 
 export function resizePlacement(placements: Placement[], index: number, widthMm: number, paper: PaperSize): Placement[] {
+  const marginMm = paper.marginMm ?? DEFAULT_PAPER_MARGIN_MM
   const selected = placements[index]
   if (!selected) throw new Error('请先选择一张图片。')
   if (!Number.isFinite(widthMm) || widthMm <= 0 || selected.widthMm <= 0 || selected.heightMm <= 0) {
     throw new Error('请输入有效尺寸。')
   }
 
-  const width = Math.min(widthMm, paper.widthMm - PAPER_MARGIN_MM * 2, selected.widthMm * (paper.heightMm - PAPER_MARGIN_MM * 2) / selected.heightMm)
-  if (width <= 0) throw new Error('纸张尺寸不足以保留 4mm 留边。')
+  const width = Math.min(widthMm, paper.widthMm - marginMm * 2, selected.widthMm * (paper.heightMm - marginMm * 2) / selected.heightMm)
+  if (width <= 0) throw new Error(`纸张尺寸不足以保留 ${marginMm}mm 留边。`)
   const height = selected.heightMm * width / selected.widthMm
   const centerX = selected.xMm + selected.widthMm / 2
   const centerY = selected.yMm + selected.heightMm / 2
   return placements.map((placement, placementIndex) => placementIndex === index ? {
     ...placement,
-    xMm: clampPaperPosition(centerX - width / 2, width, paper.widthMm),
-    yMm: clampPaperPosition(centerY - height / 2, height, paper.heightMm),
+    xMm: clampPaperPosition(centerX - width / 2, width, paper.widthMm, marginMm),
+    yMm: clampPaperPosition(centerY - height / 2, height, paper.heightMm, marginMm),
     widthMm: width,
     heightMm: height,
   } : placement)
 }
 
 export function resizePlacementFromCorner(slot: Placement, corner: ResizeCorner, delta: PointMm, paper: PaperSize): Placement {
+  const marginMm = paper.marginMm ?? DEFAULT_PAPER_MARGIN_MM
   const west = corner.endsWith('w')
   const north = corner.startsWith('n')
   const anchorX = west ? slot.xMm + slot.widthMm : slot.xMm
   const anchorY = north ? slot.yMm + slot.heightMm : slot.yMm
-  if (anchorX < PAPER_MARGIN_MM - 1e-6 || anchorX > paper.widthMm - PAPER_MARGIN_MM + 1e-6 ||
-    anchorY < PAPER_MARGIN_MM - 1e-6 || anchorY > paper.heightMm - PAPER_MARGIN_MM + 1e-6) return slot
+  if (anchorX < marginMm - 1e-6 || anchorX > paper.widthMm - marginMm + 1e-6 ||
+    anchorY < marginMm - 1e-6 || anchorY > paper.heightMm - marginMm + 1e-6) return slot
   const dx = west ? -slot.widthMm : slot.widthMm
   const dy = north ? -slot.heightMm : slot.heightMm
-  const availableWidth = west ? anchorX - PAPER_MARGIN_MM : paper.widthMm - PAPER_MARGIN_MM - anchorX
-  const availableHeight = north ? anchorY - PAPER_MARGIN_MM : paper.heightMm - PAPER_MARGIN_MM - anchorY
+  const availableWidth = west ? anchorX - marginMm : paper.widthMm - marginMm - anchorX
+  const availableHeight = north ? anchorY - marginMm : paper.heightMm - marginMm - anchorY
   const maxScale = Math.min(availableWidth / slot.widthMm, availableHeight / slot.heightMm)
   const desiredScale = 1 + (delta.xMm * dx + delta.yMm * dy) / (dx * dx + dy * dy)
   if (!Number.isFinite(desiredScale) || maxScale <= 0) return slot

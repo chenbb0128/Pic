@@ -19,12 +19,12 @@ describe('overflow artboards', () => {
       fillRect() {}, strokeRect() {}, setLineDash() {} }
   }
 
-  it('底部编号：默认启用，在顶部显示输入、复制和含编号的输出尺寸', async () => {
+  it('底部编号：默认可选填，留空时按纸张尺寸输出', async () => {
     const app = createSSRApp(Workspace)
     app.component('RouterLink', { render: () => null })
     const html = await renderToString(app)
     expect(html.match(/<input[^>]*aria-label="启用底部编号"[^>]*>/)?.[0]).toContain('checked')
-    expect(html).toMatch(/<input[^>]*aria-label="底部编号"[^>]*required/)
+    expect(html.match(/<input[^>]*aria-label="底部编号"[^>]*>/)?.[0]).not.toContain('required')
     for (const label of ['总张数', '当前张数']) {
       const field = html.match(new RegExp(`<input[^>]*aria-label="${label}"[^>]*>`))?.[0]
       expect(field).toContain('type="number"')
@@ -33,8 +33,7 @@ describe('overflow artboards', () => {
     expect(html).toMatch(/<select[^>]*aria-label="编号前缀"[^>]*>/)
     for (const prefix of ['ch', 'yy', 'x']) expect(html).toMatch(new RegExp(`<option value="${prefix}"[^>]*>${prefix}</option>`))
     expect(html).toContain('复制编号')
-    expect(html).toContain('296 × 210 mm')
-    expect(html).toContain('右侧另加 3mm')
+    expect(html).not.toContain('含编号输出')
     const sidebar = html.match(/<aside\b[\s\S]*?<\/aside>/)![0]
     expect(sidebar).not.toContain('aria-label="底部编号"')
     const toolbar = html.match(/<div\b[^>]*aria-label="画板工具栏"[\s\S]*?(?=<div[^>]*aria-label="画布区域")/)![0]
@@ -95,7 +94,7 @@ describe('overflow artboards', () => {
       state.numberingEnabled = true
       state.footerText = '订单A'
       await nextTick()
-      expect(state.paper).toEqual({ widthMm: 108, heightMm: 108 })
+      expect(state.paper).toMatchObject({ widthMm: 108, heightMm: 108 })
       expect(state.outputPaper).toEqual({ widthMm: 108, heightMm: 111 })
       expect(state.previewHeight).toBe(1233)
       expect(state.dpiInfo.height).toBe(2622)
@@ -286,26 +285,55 @@ describe('overflow artboards', () => {
     } finally { state.preview = null; cleanup(); vi.unstubAllGlobals() }
   })
 
-  it('底部编号：空编号阻止正式生成和批量下载，但允许预览', async () => {
+  it('底部编号：空白编号可按原纸张尺寸预览、生成和批量下载', async () => {
     const { state, asset, cleanup } = mountWorkspace()
     const context = footerContext()
+    const sizes: number[][] = []
+    const png = vi.spyOn(studioImage, 'canvasPng').mockImplementation(async canvas => {
+      sizes.push([canvas.width, canvas.height])
+      return new Blob(['png'])
+    })
+    const download = vi.spyOn(studioImage, 'downloadBlob').mockImplementation(() => {})
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(0); return 1 })
     vi.stubGlobal('document', { createElement: () => ({ width: 0, height: 0, getContext: () => context }) })
     try {
-      state.assets = [asset('one', 5)]
+      state.setPaperMargin({ target: { valueAsNumber: 0 } })
+      state.assets = [asset('one', 2, 108)]
       state.resetLayout()
       state.numberingEnabled = true
       state.footerText = '   '
+      state.dpi = 254
+      state.watermarkEnabled = false
       await state.generate()
-      expect(state.generated).toBeNull()
-      expect(state.status).toContain('编号')
-      expect(state.createProofCanvas()).toBeTruthy()
+      expect(state.generated).not.toBeNull()
+      expect(state.createProofCanvas()).toMatchObject({ width: 1600, height: 1600 })
+      expect(context.fillText).not.toHaveBeenCalled()
       state.createRemainingBoard()
-      state.numberingEnabled = false
+      state.footerText = '002'
       await state.exportAllBoards()
-      expect(state.status).toContain('画板 1')
-      expect(state.status).toContain('编号')
-      expect(state.exporting).toBe(false)
-    } finally { cleanup(); vi.unstubAllGlobals() }
+      expect(sizes).toEqual([[1080, 1080], [1080, 1080], [1080, 1110]])
+      expect(download).toHaveBeenCalledTimes(2)
+      state.setPaperMargin({ target: { valueAsNumber: 6 } })
+      state.selectBoard(0)
+      expect(state.marginMm).toBe(0)
+      await state.exportAllBoards()
+      expect(state.status).toContain('画板 2 的图案超出 6mm 留边')
+      expect(download).toHaveBeenCalledTimes(2)
+    } finally { png.mockRestore(); download.mockRestore(); cleanup(); vi.unstubAllGlobals() }
+  })
+
+  it.each(['balanced', 'compact', 'custom', 'smart', 'neat'])('零边距允许 %s 排入整纸大小的图案', mode => {
+    const { state, asset, cleanup } = mountWorkspace()
+    try {
+      state.mode = mode
+      state.assets = [asset('edge', 1, 108)]
+      state.resetLayout()
+      expect(state.placements).toHaveLength(0)
+      state.marginMm = 0
+      state.resetLayout()
+      expect(state.placements).toEqual([{ itemId: 'edge', xMm: 0, yMm: 0, widthMm: 108, heightMm: 108 }])
+      expect(state.paperMarginError).toBe('')
+    } finally { cleanup() }
   })
 
   it('底部编号：生成和水印下载保留编号，正式下载后清空且成品可重复下载', async () => {
@@ -549,14 +577,14 @@ describe('overflow artboards', () => {
     try {
       state.setPaperPreset('A5')
       expect(state.orientation).toBe('portrait')
-      expect(state.paper).toEqual({ widthMm: 144, heightMm: 210 })
+      expect(state.paper).toMatchObject({ widthMm: 144, heightMm: 210 })
       state.setOrientation('landscape')
       state.setPaperPreset('A5')
-      expect(state.paper).toEqual({ widthMm: 210, heightMm: 144 })
+      expect(state.paper).toMatchObject({ widthMm: 210, heightMm: 144 })
       state.setPaperPreset('A4')
       expect(state.orientation).toBe('landscape')
       state.setPaperPreset('A5')
-      expect(state.paper).toEqual({ widthMm: 144, heightMm: 210 })
+      expect(state.paper).toMatchObject({ widthMm: 144, heightMm: 210 })
     } finally { cleanup() }
   })
 
@@ -828,6 +856,7 @@ describe('overflow artboards', () => {
       state.resetLayout()
       state.manualPlacements = [original, neighbor]
       state.numberingEnabled = true
+      state.footerText = '001'
       state.preview = canvas
       state.onPointerDown(event(20, 15, 'pointerdown'))
       state.onPointerEnd(event(20, 15, 'pointerup'))
@@ -1409,7 +1438,7 @@ describe('overflow artboards', () => {
       const summary = state.overviewBoards
       expect(summary).toHaveLength(2)
       expect(summary[0].placements).toHaveLength(4)
-      expect(summary[1].paper).toEqual({ widthMm: 60, heightMm: 100 })
+      expect(summary[1].paper).toEqual({ widthMm: 60, heightMm: 100, marginMm: 4 })
       expect(summary[1].placements).toEqual([{ itemId: 'one', xMm: 7, yMm: 8, widthMm: 30, heightMm: 30 }])
       await nextTick()
       expect(state.activeBoardIndex).toBe(1)

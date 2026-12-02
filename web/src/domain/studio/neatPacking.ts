@@ -1,5 +1,5 @@
 import type { ArrangeResult, LayoutItem, PaperSize, Placement } from './layout'
-import { PAPER_MARGIN_MM as MARGIN } from './paperBounds'
+import { DEFAULT_PAPER_MARGIN_MM } from './paperBounds'
 
 interface Column { xMm: number; widthMm: number; slots: Placement[] }
 interface Band { yMm: number; heightMm: number; columns: Column[] }
@@ -9,10 +9,11 @@ const EPSILON = 1e-6
 // Size ordering is visual only. Admission below protects the list's quantity
 // priority before rearranging the accepted images into aligned bands.
 function packBands(items: LayoutItem[], paper: PaperSize, gapX: number, gapY: number, reserved: Placement[]): Packed | null {
+  const marginMm = paper.marginMm ?? DEFAULT_PAPER_MARGIN_MM
   const bands: Band[] = []
   const placements: Placement[] = []
-  const right = paper.widthMm - MARGIN
-  const bottom = paper.heightMm - MARGIN
+  const right = paper.widthMm - marginMm
+  const bottom = paper.heightMm - marginMm
   const ordered = [...items].sort((a, b) => b.heightMm - a.heightMm || b.widthMm - a.widthMm)
   const clear = (x: number, y: number, width: number, height: number) => reserved.every(lock =>
     x + width + gapX <= lock.xMm + EPSILON || lock.xMm + lock.widthMm + gapX <= x + EPSILON ||
@@ -20,7 +21,7 @@ function packBands(items: LayoutItem[], paper: PaperSize, gapX: number, gapY: nu
 
   function addColumn(band: Band, item: LayoutItem): boolean {
     const last = band.columns[band.columns.length - 1]
-    const start = last ? last.xMm + last.widthMm + gapX : MARGIN
+    const start = last ? last.xMm + last.widthMm + gapX : marginMm
     if (start + item.widthMm > right + EPSILON) return false
     // A locked rectangle may leave a usable span on its right.
     const candidates = [start, ...reserved.map(lock => lock.xMm + lock.widthMm + gapX)]
@@ -61,7 +62,7 @@ function packBands(items: LayoutItem[], paper: PaperSize, gapX: number, gapY: nu
       }
       if (placed) continue
       const lastBand = bands[bands.length - 1]
-      const startY = lastBand ? lastBand.yMm + lastBand.heightMm + gapY : MARGIN
+      const startY = lastBand ? lastBand.yMm + lastBand.heightMm + gapY : marginMm
       const candidates = [startY, ...reserved.map(lock => lock.yMm + lock.heightMm + gapY)]
         .filter(y => y >= startY - EPSILON).sort((a, b) => a - b)
       for (const yMm of candidates) {
@@ -76,18 +77,19 @@ function packBands(items: LayoutItem[], paper: PaperSize, gapX: number, gapY: nu
 }
 
 export function arrangeNeatItems(paper: PaperSize, items: LayoutItem[], gapX: number, gapY: number, reserved: Placement[] = []): ArrangeResult {
+  const marginMm = paper.marginMm ?? DEFAULT_PAPER_MARGIN_MM
   const ordered = items.filter(item => item.selected).map(item => ({ ...item,
     quantity: Number.isFinite(item.quantity) ? Math.min(500, Math.max(0, Math.floor(item.quantity))) : 0,
   })).sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0))
   const requested = ordered.reduce((sum, item) => sum + item.quantity, 0)
-  if (!Number.isFinite(paper.widthMm) || !Number.isFinite(paper.heightMm) || paper.widthMm <= MARGIN * 2 || paper.heightMm <= MARGIN * 2) {
+  if (!Number.isFinite(paper.widthMm) || !Number.isFinite(paper.heightMm) || paper.widthMm <= marginMm * 2 || paper.heightMm <= marginMm * 2) {
     return { placements: [], overflow: requested }
   }
   const accepted: LayoutItem[] = []
   let packed: Packed = { placements: [], bands: [] }
   for (const item of ordered) {
     if (!item.quantity || !Number.isFinite(item.widthMm) || !Number.isFinite(item.heightMm) || item.widthMm <= 0 || item.heightMm <= 0 ||
-      item.widthMm > paper.widthMm - MARGIN * 2 + EPSILON || item.heightMm > paper.heightMm - MARGIN * 2 + EPSILON) continue
+      item.widthMm > paper.widthMm - marginMm * 2 + EPSILON || item.heightMm > paper.heightMm - marginMm * 2 + EPSILON) continue
     // Try the full target first, then find an admissible partial quantity without
     // ever evicting a previously accepted, higher-priority pattern.
     let quantity = item.quantity

@@ -1,6 +1,6 @@
 import type { LayoutItem, PaperSize, Placement } from './layout'
 import { CONTOUR_CELL_MM as CELL, type ContourMask, type ContourRow } from './contourMask'
-import { PAPER_MARGIN_MM as MARGIN } from './paperBounds'
+import { DEFAULT_PAPER_MARGIN_MM } from './paperBounds'
 
 function rectangle(widthMm: number, heightMm: number): ContourMask {
   const width = Math.ceil(widthMm / CELL)
@@ -9,8 +9,9 @@ function rectangle(widthMm: number, heightMm: number): ContourMask {
 
 // Only occupied silhouette cells are blocked. Transparent corners remain usable.
 function search(paper: PaperSize, items: LayoutItem[], gapXmm: number, gapYmm: number, reserved: Placement[], seed: Placement[], vertical: boolean): Placement[] {
-  const columns = Math.ceil((paper.widthMm - MARGIN * 2) / CELL)
-  const rows = Math.ceil((paper.heightMm - MARGIN * 2) / CELL)
+  const marginMm = paper.marginMm ?? DEFAULT_PAPER_MARGIN_MM
+  const columns = Math.ceil((paper.widthMm - marginMm * 2) / CELL)
+  const rows = Math.ceil((paper.heightMm - marginMm * 2) / CELL)
   const stride = Math.ceil(columns / 32)
   const blocked = new Uint32Array(stride * rows)
   const gapX = Math.ceil(gapXmm / CELL)
@@ -35,8 +36,8 @@ function search(paper: PaperSize, items: LayoutItem[], gapXmm: number, gapYmm: n
   }
 
   function stamp(slot: Placement, shape: ContourMask): void {
-    const x = (slot.xMm - MARGIN) / CELL
-    const y = (slot.yMm - MARGIN) / CELL
+    const x = (slot.xMm - marginMm) / CELL
+    const y = (slot.yMm - marginMm) / CELL
     const startX = Math.floor(x + 1e-7)
     const startY = Math.floor(y + 1e-7)
     const extraX = Math.ceil(x - startX - 1e-7)
@@ -60,8 +61,8 @@ function search(paper: PaperSize, items: LayoutItem[], gapXmm: number, gapYmm: n
   const counts = new Map<string, number>()
   seed.forEach((slot) => counts.set(slot.itemId, (counts.get(slot.itemId) ?? 0) + 1))
   for (const item of items) {
-    const maxX = Math.floor((paper.widthMm - MARGIN * 2 - item.widthMm) / CELL + 1e-7)
-    const maxY = Math.floor((paper.heightMm - MARGIN * 2 - item.heightMm) / CELL + 1e-7)
+    const maxX = Math.floor((paper.widthMm - marginMm * 2 - item.widthMm) / CELL + 1e-7)
+    const maxY = Math.floor((paper.heightMm - marginMm * 2 - item.heightMm) / CELL + 1e-7)
     if (maxX < 0 || maxY < 0) continue
     const shape = shapes.get(item.id)!
     // Wide rows reject collisions first. Cursor never revisits a failed position:
@@ -78,7 +79,7 @@ function search(paper: PaperSize, items: LayoutItem[], gapXmm: number, gapYmm: n
         const x = vertical ? Math.floor(current / inner) : current % inner
         const y = vertical ? current % inner : Math.floor(current / inner)
         if (checks.some((row) => range(y + row.y, x + row.left, x + row.right, false))) continue
-        const slot = { itemId: item.id, xMm: MARGIN + x * CELL, yMm: MARGIN + y * CELL, widthMm: item.widthMm, heightMm: item.heightMm }
+        const slot = { itemId: item.id, xMm: marginMm + x * CELL, yMm: marginMm + y * CELL, widthMm: item.widthMm, heightMm: item.heightMm }
         placements.push(slot)
         stamp(slot, shape)
         found = true
@@ -91,9 +92,10 @@ function search(paper: PaperSize, items: LayoutItem[], gapXmm: number, gapYmm: n
 }
 
 export function improveContourPacking(paper: PaperSize, ordered: LayoutItem[], gapXmm: number, gapYmm: number, reserved: Placement[], baseline: Placement[]): Placement[] {
+  const marginMm = paper.marginMm ?? DEFAULT_PAPER_MARGIN_MM
   const items = ordered.filter((item) => Number.isFinite(item.widthMm) && Number.isFinite(item.heightMm) &&
     item.widthMm > 0 && item.heightMm > 0 && item.quantity > 0 &&
-    item.widthMm <= paper.widthMm - MARGIN * 2 && item.heightMm <= paper.heightMm - MARGIN * 2)
+    item.widthMm <= paper.widthMm - marginMm * 2 && item.heightMm <= paper.heightMm - marginMm * 2)
   if (!items.some((item) => item.quantity > 0 && item.contour)) return baseline
   let best = baseline
   const count = (slots: Placement[], id: string) => slots.filter((slot) => slot.itemId === id).length

@@ -1,5 +1,5 @@
 import type { PaperSize, Placement } from './layout'
-import { PAPER_MARGIN_MM } from './paperBounds'
+import { DEFAULT_PAPER_MARGIN_MM } from './paperBounds'
 
 export interface LockedGroup {
   id: string
@@ -34,18 +34,19 @@ export function flattenGroups(groups: LockedGroup[]): Placement[] {
 }
 
 export function mergeGroups(groups: LockedGroup[], paper: PaperSize, gapXmm: number, gapYmm: number): LockedGroup[] | null {
-  let xMm = PAPER_MARGIN_MM
-  let yMm = PAPER_MARGIN_MM
+  const marginMm = paper.marginMm ?? DEFAULT_PAPER_MARGIN_MM
+  let xMm = marginMm
+  let yMm = marginMm
   let rowHeight = 0
   const merged: LockedGroup[] = []
   for (const group of groups) {
-    if (group.widthMm > paper.widthMm - PAPER_MARGIN_MM * 2 || group.heightMm > paper.heightMm - PAPER_MARGIN_MM * 2) return null
-    if (xMm + group.widthMm > paper.widthMm - PAPER_MARGIN_MM) {
-      xMm = PAPER_MARGIN_MM
+    if (group.widthMm > paper.widthMm - marginMm * 2 || group.heightMm > paper.heightMm - marginMm * 2) return null
+    if (xMm + group.widthMm > paper.widthMm - marginMm) {
+      xMm = marginMm
       yMm += rowHeight + gapYmm
       rowHeight = 0
     }
-    if (yMm + group.heightMm > paper.heightMm - PAPER_MARGIN_MM) return null
+    if (yMm + group.heightMm > paper.heightMm - marginMm) return null
     merged.push({ ...group, xMm, yMm })
     xMm += group.widthMm + gapXmm
     rowHeight = Math.max(rowHeight, group.heightMm)

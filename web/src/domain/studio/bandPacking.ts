@@ -1,5 +1,5 @@
 import type { LayoutItem, PaperSize, Placement } from './layout'
-import { PAPER_MARGIN_MM } from './paperBounds'
+import { DEFAULT_PAPER_MARGIN_MM } from './paperBounds'
 
 // Keep tall patterns and adjacent stacked columns together during alignment.
 interface Column { xMm: number; widthMm: number; slots: Placement[] }
@@ -10,6 +10,7 @@ export function packStackedBands(
   marginX: number, marginY: number, spreadX: boolean, autoGap: boolean,
   quantity?: number,
 ): Placement[] | null {
+  const marginMm = paper.marginMm ?? DEFAULT_PAPER_MARGIN_MM
   const bands: Band[] = []
   const placements: Placement[] = []
   let band: Band = { yMm: marginY, heightMm: 0, columns: [] }
@@ -61,8 +62,8 @@ export function packStackedBands(
     }
   }
 
-  const alignMarginX = autoGap ? PAPER_MARGIN_MM : marginX
-  const alignMarginY = autoGap ? PAPER_MARGIN_MM : marginY
+  const alignMarginX = autoGap ? marginMm : marginX
+  const alignMarginY = autoGap ? marginMm : marginY
   const totalHeight = bands.reduce((sum, row) => sum + row.heightMm, 0)
   const bandGap = bands.length > 1 ? (paper.heightMm - alignMarginY * 2 - totalHeight) / (bands.length - 1) : 0
   let nextY = alignMarginY

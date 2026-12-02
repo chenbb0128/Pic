@@ -7,7 +7,7 @@ import { flattenGroups, lockGroup, mergeGroups, type LockedGroup } from '../doma
 import { imageSizePresets } from '../domain/studio/imageSizeConversion'
 import { arrangeItems, customItemGap, orientedPaperSize, paperSize, type LayoutMode, type Orientation, type PaperPreset, type PaperSize, type Placement, type SmartGrouping } from '../domain/studio/layout'
 import { distributePlacements, resizePlacement, resizePlacementFromCorner, selectPlacementsInBox, type ResizeCorner } from '../domain/studio/placementAdjustments'
-import { clampPaperPosition, PAPER_MARGIN_MM } from '../domain/studio/paperBounds'
+import { clampPaperPosition, DEFAULT_PAPER_MARGIN_MM, outsidePaperMargin } from '../domain/studio/paperBounds'
 import { DEFAULT_PATTERN_GAP_MM, findSpacingConflict, MIN_PATTERN_GAP_MM, normalizePatternGap, type PlacementContour } from '../domain/studio/patternSpacing'
 import { XIAOHONGSHU_ORDER_TEXT, XIAOHONGSHU_ORDER_URL } from '../domain/order'
 import { copyText } from '../services/clipboard'
@@ -80,6 +80,7 @@ interface StudioBoard {
   orientation: Orientation
   customWidth: number
   customHeight: number
+  marginMm: number
   dpi: number
   numberingEnabled: boolean
   footerPrefix: FooterPrefix
@@ -115,6 +116,7 @@ const preset = ref<PaperPreset>('A4')
 const orientation = ref<Orientation>('landscape')
 const customWidth = ref(293)
 const customHeight = ref(210)
+const marginMm = ref(DEFAULT_PAPER_MARGIN_MM)
 const dpi = ref(600)
 const numberingEnabled = ref(true)
 const footerPrefix = ref<FooterPrefix>(DEFAULT_FOOTER_PREFIX)
@@ -188,8 +190,9 @@ const paperOptions = [
   { value: 'custom' as const, label: '自由', size: '自定尺寸', portraitSize: '自定尺寸' },
 ]
 
-const paper = computed(() => orientedPaperSize(preset.value, orientation.value, customWidth.value, customHeight.value))
-const outputPaper = computed(() => numberedPaper(paper.value, numberingEnabled.value))
+const paper = computed(() => ({ ...orientedPaperSize(preset.value, orientation.value, customWidth.value, customHeight.value), marginMm: marginMm.value }))
+const hasFooter = computed(() => numberingEnabled.value && footerText.value.trim() !== '')
+const outputPaper = computed(() => numberedPaper(paper.value, hasFooter.value))
 const { workspace, viewport, sheet, zoom, expanded, canvasStyle, setZoom, fit, toggleFullscreen } = useCanvasViewport(outputPaper)
 const dpiInfo = computed(() => exportSize(outputPaper.value, dpi.value))
 const dpiError = computed(() => {
@@ -257,11 +260,8 @@ function allowPlacementChange(candidate: Placement[], changed?: ReadonlySet<numb
   status.value = '图案发生重叠，本次调整未应用；请调整位置或尺寸。'
   return false
 }
-const paperMarginError = computed(() => placements.value.some((slot) =>
-  slot.xMm < PAPER_MARGIN_MM - 1e-6 || slot.yMm < PAPER_MARGIN_MM - 1e-6 ||
-  slot.xMm + slot.widthMm > paper.value.widthMm - PAPER_MARGIN_MM + 1e-6 ||
-  slot.yMm + slot.heightMm > paper.value.heightMm - PAPER_MARGIN_MM + 1e-6)
-  ? '部分图案或锁组超出 4mm 留边，请调整位置、尺寸或更换纸张后导出。' : '')
+const paperMarginError = computed(() => placements.value.some(slot => outsidePaperMargin(slot, paper.value))
+  ? `部分图案或锁组超出 ${marginMm.value}mm 留边，请调整位置、尺寸或更换纸张后导出。` : '')
 const placementCounts = computed(() => {
   const counts = new Map<string, number>()
   for (const slot of placements.value) counts.set(slot.itemId, (counts.get(slot.itemId) ?? 0) + 1)
@@ -300,7 +300,7 @@ const selectedCount = computed(() => assets.value.filter((asset) => asset.select
 function snapshotBoard(): StudioBoard {
   return {
     preset: preset.value, orientation: orientation.value,
-    customWidth: customWidth.value, customHeight: customHeight.value, dpi: dpi.value,
+    customWidth: customWidth.value, customHeight: customHeight.value, marginMm: marginMm.value, dpi: dpi.value,
     numberingEnabled: numberingEnabled.value, footerPrefix: footerPrefix.value, footerText: footerText.value,
     sheetTotal: sheetTotal.value, sheetIndex: sheetIndex.value,
     mode: mode.value, grouping: grouping.value, gapXmm: gapXmm.value, gapYmm: gapYmm.value,
@@ -320,12 +320,12 @@ const overviewBoards = computed(() => boards.value.flatMap((saved, index) => {
     index,
     preset: board.preset,
     dpi: board.dpi,
-    numberingEnabled: board.numberingEnabled,
+    numberingEnabled: board.numberingEnabled && board.footerText.trim() !== '',
     footerPrefix: normalizeFooterPrefix(board.footerPrefix),
     footerText: board.footerText,
     sheetTotal: normalizeSheetCount(board.sheetTotal),
     sheetIndex: normalizeSheetCount(board.sheetIndex),
-    paper: orientedPaperSize(board.preset, board.orientation, board.customWidth, board.customHeight),
+    paper: { ...orientedPaperSize(board.preset, board.orientation, board.customWidth, board.customHeight), marginMm: board.marginMm ?? DEFAULT_PAPER_MARGIN_MM },
     assets: board.placedAssets,
     placements: [...flattenGroups(board.groups), ...board.manualPlacements],
   }]
@@ -369,6 +369,7 @@ function selectBoard(index: number): void {
     orientation.value = saved.orientation
     customWidth.value = saved.customWidth
     customHeight.value = saved.customHeight
+    marginMm.value = saved.marginMm ?? DEFAULT_PAPER_MARGIN_MM
     dpi.value = saved.dpi
     numberingEnabled.value = saved.numberingEnabled
     footerPrefix.value = normalizeFooterPrefix(saved.footerPrefix)
@@ -403,7 +404,7 @@ function createRemainingBoard(): void {
   if (!remaining.length) { status.value = '当前画板的目标数量已全部排入，没有剩余图片。'; return }
   const nextLayout = calculateLayout(remaining, [])
   if (!nextLayout.placements.length) {
-    status.value = '剩余图片的尺寸超出当前纸张可用范围（四周留边 4mm），请减小尺寸或更换纸张；未创建空画板。'
+    status.value = `剩余图片的尺寸超出当前纸张可用范围（四周留边 ${marginMm.value}mm），请减小尺寸或更换纸张；未创建空画板。`
     return
   }
   const pending = layoutPending.value
@@ -693,9 +694,17 @@ async function addFiles(files: FileList | null): Promise<void> {
     }
   }
   assets.value = [...assets.value, ...added]
-  const oversized = added.filter((asset) => asset.widthMm > paper.value.widthMm - PAPER_MARGIN_MM * 2 || asset.heightMm > paper.value.heightMm - PAPER_MARGIN_MM * 2).length
+  const oversized = added.filter((asset) => asset.widthMm > paper.value.widthMm - marginMm.value * 2 || asset.heightMm > paper.value.heightMm - marginMm.value * 2).length
   status.value = `已添加 ${added.length} 张素材${skipped ? `，跳过 ${skipped} 个非图片文件` : ''}，点击「排版」后排入，原排版保持不变。按原像素和图片 DPI 换算尺寸（无 DPI 时使用 ${importDpi} DPI）。${oversized ? `${oversized} 张原尺寸超过纸张可用范围，请调整尺寸或纸张，未自动缩小。` : ''}${errors.join('；')}`
   uploading.value = false
+}
+
+function setPaperMargin(event: Event): void {
+  const input = event.target as HTMLInputElement
+  const value = input.valueAsNumber
+  if (Number.isFinite(value)) marginMm.value = Math.min(30, Math.max(0, Math.round(value)))
+  input.value = String(marginMm.value)
+  status.value = '已保存纸张边距，点击「排版」后应用。'
 }
 
 function onFileChange(event: Event): void {
@@ -759,7 +768,7 @@ function mergeAllGroups(): void {
 
 function render(context: CanvasRenderingContext2D, width: number, height: number, guides: boolean,
   scene: BoardScene = { paper: paper.value, assets: placedAssets.value, placements: placements.value,
-    numberingEnabled: numberingEnabled.value, footerPrefix: footerPrefix.value, footerText: footerText.value,
+    numberingEnabled: hasFooter.value, footerPrefix: footerPrefix.value, footerText: footerText.value,
     sheetTotal: sheetTotal.value, sheetIndex: sheetIndex.value }): void {
   context.clearRect(0, 0, width, height)
   const output = numberedPaper(scene.paper, scene.numberingEnabled)
@@ -855,7 +864,7 @@ function openPreviewDialog(): void {
   try {
     const canvas = createProofCanvas()
     previewImage.value = canvas.toDataURL('image/png')
-    previewTitle.value = `画板 ${activeBoardIndex.value + 1} · ${preset.value === 'custom' ? '自定义' : preset.value} · ${outputPaper.value.widthMm} × ${outputPaper.value.heightMm} mm${numberingEnabled.value ? '（含 3mm 编号区）' : ''}`
+    previewTitle.value = `画板 ${activeBoardIndex.value + 1} · ${preset.value === 'custom' ? '自定义' : preset.value} · ${outputPaper.value.widthMm} × ${outputPaper.value.heightMm} mm${hasFooter.value ? '（含 3mm 编号区）' : ''}`
     canvas.width = canvas.height = 0
     previewDialog.value.showModal()
   } catch (error) { status.value = error instanceof Error ? error.message : '预览图生成失败。' }
@@ -1096,8 +1105,8 @@ function onPointerMove(event: PointerEvent): void {
   if (current.groupId) {
     const updated = groups.value.map((group) => group.id === current.groupId ? {
       ...group,
-      xMm: clampPaperPosition(current.originXmm + deltaX, group.widthMm, paper.value.widthMm),
-      yMm: clampPaperPosition(current.originYmm + deltaY, group.heightMm, paper.value.heightMm),
+      xMm: clampPaperPosition(current.originXmm + deltaX, group.widthMm, paper.value.widthMm, marginMm.value),
+      yMm: clampPaperPosition(current.originYmm + deltaY, group.heightMm, paper.value.heightMm, marginMm.value),
     } : group)
     const changed = new Set<number>()
     let offset = 0
@@ -1113,8 +1122,8 @@ function onPointerMove(event: PointerEvent): void {
     const top = Math.min(...current.copies.map(copy => copy.slot.yMm))
     const width = Math.max(...current.copies.map(copy => copy.slot.xMm + copy.slot.widthMm)) - left
     const height = Math.max(...current.copies.map(copy => copy.slot.yMm + copy.slot.heightMm)) - top
-    const dx = clampPaperPosition(left + deltaX, width, paper.value.widthMm) - left
-    const dy = clampPaperPosition(top + deltaY, height, paper.value.heightMm) - top
+    const dx = clampPaperPosition(left + deltaX, width, paper.value.widthMm, marginMm.value) - left
+    const dy = clampPaperPosition(top + deltaY, height, paper.value.heightMm, marginMm.value) - top
     const changed = new Set<number>()
     for (const copy of current.copies) {
       updated[copy.index] = { ...copy.slot, xMm: copy.slot.xMm + dx, yMm: copy.slot.yMm + dy }
@@ -1203,7 +1212,6 @@ async function generate(): Promise<void> {
   }
   if (paperMarginError.value) { status.value = paperMarginError.value; return }
   if (patternSpacingError.value) { status.value = patternSpacingError.value; return }
-  if (numberingEnabled.value && !footerText.value.trim()) { status.value = '请先输入当前画板的底部编号，或关闭编号后再导出。'; return }
   const size = dpiInfo.value
   if (dpiError.value) { status.value = dpiError.value; return }
   const scene = overviewBoards.value.find(board => board.index === activeBoardIndex.value)!
@@ -1253,18 +1261,12 @@ async function exportAllBoards(): Promise<void> {
   const scenes = overviewBoards.value.filter((board) => board.placements.length > 0)
   if (!scenes.length) { status.value = '没有可导出的图案，请先添加图片并排版。'; return }
   for (const scene of scenes) {
-    if (scene.numberingEnabled && !scene.footerText.trim()) {
-      status.value = `请先输入画板 ${scene.index + 1} 的底部编号，或关闭该画板编号后再导出。`
-      return
-    }
     if (!Number.isInteger(scene.dpi) || scene.dpi <= 0 || !exportSize(numberedPaper(scene.paper, scene.numberingEnabled), scene.dpi).allowed) {
       status.value = `画板 ${scene.index + 1} 的 DPI 无效或超过 1 亿像素上限，请调整后再导出。`
       return
     }
-    if (scene.placements.some((slot) => slot.xMm < PAPER_MARGIN_MM - 1e-6 || slot.yMm < PAPER_MARGIN_MM - 1e-6 ||
-      slot.xMm + slot.widthMm > scene.paper.widthMm - PAPER_MARGIN_MM + 1e-6 ||
-      slot.yMm + slot.heightMm > scene.paper.heightMm - PAPER_MARGIN_MM + 1e-6)) {
-      status.value = `画板 ${scene.index + 1} 的图案超出 4mm 留边，请调整后再导出。`
+    if (scene.placements.some(slot => outsidePaperMargin(slot, scene.paper))) {
+      status.value = `画板 ${scene.index + 1} 的图案超出 ${scene.paper.marginMm}mm 留边，请调整后再导出。`
       return
     }
     if (findSpacingConflict(scene.placements, spacingContours(scene.assets))) {
@@ -1431,7 +1433,8 @@ function onSheetCountChange(kind: 'total' | 'index', event: Event): void {
       </details>
       <details open class="studio-settings-section border-b border-[#31415f] px-4 py-2">
         <summary class="studio-section-summary">间距</summary>
-        <p class="mb-2 text-[11px] text-[#a9bbe1]">纸张四周至少留边 {{ PAPER_MARGIN_MM }}mm；图案间距默认 {{ DEFAULT_PATTERN_GAP_MM }}mm，可设置为 0～30 整数毫米。</p>
+        <p class="mb-2 text-[11px] text-[#a9bbe1]">纸张边距与图案间距均支持 0～30 整数毫米。</p>
+        <label class="mb-2 flex items-center gap-2 text-xs">纸张边距<input type="number" :value="marginMm" min="0" max="30" step="1" inputmode="numeric" aria-label="纸张边距毫米" class="studio-input studio-gap-value" :disabled="exporting || uploading" @change="setPaperMargin" />mm</label>
         <div class="studio-gap-grid">
           <label class="studio-gap-row"><span>↔</span><input :value="gapXmm" type="range" :min="MIN_PATTERN_GAP_MM" max="30" step="1" class="min-w-0 flex-1 accent-[#a78bfa]" aria-label="横向间距" :disabled="autoGap" @input="onGapChange('x', $event)" /><input :value="gapXmm" type="number" :min="MIN_PATTERN_GAP_MM" max="30" step="1" inputmode="numeric" class="studio-input studio-gap-value" aria-label="横向间距毫米" :disabled="autoGap" @change="onGapChange('x', $event)" /><span>mm</span></label>
           <label class="studio-gap-row"><span>↕</span><input :value="gapYmm" type="range" :min="MIN_PATTERN_GAP_MM" max="30" step="1" class="min-w-0 flex-1 accent-[#a78bfa]" aria-label="纵向间距" :disabled="autoGap" @input="onGapChange('y', $event)" /><input :value="gapYmm" type="number" :min="MIN_PATTERN_GAP_MM" max="30" step="1" inputmode="numeric" class="studio-input studio-gap-value" aria-label="纵向间距毫米" :disabled="autoGap" @change="onGapChange('y', $event)" /><span>mm</span></label>
@@ -1520,11 +1523,11 @@ function onSheetCountChange(kind: 'total' | 'index', event: Event): void {
           <select v-model="footerPrefix" aria-label="编号前缀" class="studio-numbering-select" :disabled="!numberingEnabled || exporting || uploading">
             <option v-for="option in footerPrefixOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
           </select>
-          <input v-model="footerText" type="text" aria-label="底部编号" :required="numberingEnabled" maxlength="200" placeholder="输入订单号或客户编号" class="studio-numbering-input" :disabled="!numberingEnabled || exporting || uploading" />
+          <input v-model="footerText" type="text" aria-label="底部编号" maxlength="200" placeholder="订单号或客户编号（选填）" class="studio-numbering-input" :disabled="!numberingEnabled || exporting || uploading" />
           <label class="flex shrink-0 items-center gap-1 text-xs text-slate-600" title="本订单总张数">共<input type="number" min="1" max="999" step="1" inputmode="numeric" aria-label="总张数" :value="sheetTotal" :disabled="!numberingEnabled || exporting || uploading" class="studio-numbering-count" @change="onSheetCountChange('total', $event)" />张</label>
           <label class="flex shrink-0 items-center gap-1 text-xs text-slate-600" title="当前画板是第几张">第<input type="number" min="1" max="999" step="1" inputmode="numeric" aria-label="当前张数" :value="sheetIndex" :disabled="!numberingEnabled || exporting || uploading" class="studio-numbering-count" @change="onSheetCountChange('index', $event)" />张</label>
           <button type="button" class="studio-toolbar shrink-0" :disabled="!numberingEnabled || !footerText.trim() || exporting || uploading" @click="copyFooterNumber">复制编号</button>
-          <span id="studio-numbering-help" class="sr-only">{{ numberingEnabled ? `${paper.widthMm > paper.heightMm ? '右侧' : '底部'}另加 3mm，输出 ${outputPaper.widthMm} × ${outputPaper.heightMm} mm；不缩放原图案。可选填总张数和当前张数，会附在编号后。正式下载后清空编号。` : '未启用：按原纸张尺寸输出，不增加编号区。' }}各画板独立设置。</span>
+          <span id="studio-numbering-help" class="sr-only">{{ hasFooter ? `${paper.widthMm > paper.heightMm ? '右侧' : '底部'}另加 3mm，输出 ${outputPaper.widthMm} × ${outputPaper.heightMm} mm；不缩放原图案。可选填总张数和当前张数，会附在编号后。正式下载后清空编号。` : '未填写或已关闭编号时，按原纸张尺寸输出。' }}各画板独立设置。</span>
         </div>
         <div class="ml-auto flex flex-wrap items-center gap-1.5">
           <button type="button" class="studio-toolbar is-primary" :disabled="!assets.length || exporting || uploading" @click="resetLayout">✦ 排版</button>
@@ -1609,7 +1612,7 @@ function onSheetCountChange(kind: 'total' | 'index', event: Event): void {
       <footer class="studio-statusbar" aria-label="画板状态">
         <div class="flex min-w-0 max-w-full flex-wrap items-center gap-x-3 gap-y-1">
           <span>{{ preset }} · {{ paper.widthMm }} × {{ paper.heightMm }} mm</span>
-          <span v-if="numberingEnabled" class="text-violet-700">含编号输出 {{ outputPaper.widthMm }} × {{ outputPaper.heightMm }} mm</span>
+          <span v-if="hasFooter" class="text-violet-700">含编号输出 {{ outputPaper.widthMm }} × {{ outputPaper.heightMm }} mm</span>
           <span>{{ Number.isFinite(dpi) ? `${dpi} DPI` : '请填写 DPI' }}</span>
           <span>已排 {{ placements.length }} 个</span>
           <span v-if="overflow" class="text-amber-700">{{ overflow }} 个未排入</span>

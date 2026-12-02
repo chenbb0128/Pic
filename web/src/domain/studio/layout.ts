@@ -1,6 +1,6 @@
 import { imageSizePresets, type ImageSizePreset } from './imageSizeConversion'
 import { arrangeSmartItems } from './smartPacking'
-import { PAPER_MARGIN_MM } from './paperBounds'
+import { DEFAULT_PAPER_MARGIN_MM } from './paperBounds'
 import type { ContourMask } from './contourMask'
 import { packStackedBands } from './bandPacking'
 import { arrangeNeatItems } from './neatPacking'
@@ -10,7 +10,7 @@ export type Orientation = 'landscape' | 'portrait'
 export type LayoutMode = 'balanced' | 'compact' | 'custom' | 'smart' | 'neat'
 export type SmartGrouping = 'free' | 'rows' | 'columns'
 
-export interface PaperSize { widthMm: number; heightMm: number }
+export interface PaperSize { widthMm: number; heightMm: number; marginMm?: number }
 export interface LayoutItem {
   id: string
   widthMm: number
@@ -70,17 +70,18 @@ export function orientedPaperSize(preset: PaperPreset, orientation: Orientation,
 
 export function arrangeItems(options: ArrangeOptions): ArrangeResult {
   const { paper, mode } = options
+  const marginMm = paper.marginMm ?? DEFAULT_PAPER_MARGIN_MM
   const gapXmm = options.autoGap ? 5 : Math.max(0, options.gapXmm ?? options.gapMm ?? 0)
   const gapYmm = options.autoGap ? 5 : Math.max(0, options.gapYmm ?? options.gapMm ?? 0)
   if (mode === 'smart') return arrangeSmartItems(paper, options.items, gapXmm, gapYmm, options.reserved, options.grouping)
   if (mode === 'neat') return arrangeNeatItems(paper, options.items, gapXmm, gapYmm, options.reserved)
   const requested = mode === 'custom' ? options.items.reduce((sum, item) => sum + (item.selected && Number.isFinite(item.quantity)
     ? Math.min(500, Math.max(0, Math.floor(item.quantity))) : 0), 0) : 0
-  const right = paper.widthMm - PAPER_MARGIN_MM
-  const bottom = paper.heightMm - PAPER_MARGIN_MM
+  const right = paper.widthMm - marginMm
+  const bottom = paper.heightMm - marginMm
   const items = options.items.filter((item) =>
     item.selected && item.widthMm > 0 && item.heightMm > 0 &&
-    (mode === 'custom' || (item.widthMm <= paper.widthMm - PAPER_MARGIN_MM * 2 && item.heightMm <= paper.heightMm - PAPER_MARGIN_MM * 2)),
+    (mode === 'custom' || (item.widthMm <= paper.widthMm - marginMm * 2 && item.heightMm <= paper.heightMm - marginMm * 2)),
   )
   if (!items.length || paper.widthMm <= 0 || paper.heightMm <= 0) return { placements: [], overflow: requested }
 
@@ -108,7 +109,7 @@ export function arrangeItems(options: ArrangeOptions): ArrangeResult {
     for (const item of queue) {
       if (item.id !== previousItemId && item.startNewRow) pendingNewRow = true
       previousItemId = item.id
-      if (!Number.isFinite(item.widthMm) || !Number.isFinite(item.heightMm) || item.widthMm > right - PAPER_MARGIN_MM || item.heightMm > bottom - PAPER_MARGIN_MM) continue
+      if (!Number.isFinite(item.widthMm) || !Number.isFinite(item.heightMm) || item.widthMm > right - marginMm || item.heightMm > bottom - marginMm) continue
       const itemGapX = customItemGap(item, 'x', gapXmm)
       const itemGapY = customItemGap(item, 'y', gapYmm)
       let band = bands[bands.length - 1]
@@ -117,14 +118,14 @@ export function arrangeItems(options: ArrangeOptions): ArrangeResult {
       const last = column?.slots[column.slots.length - 1]
       const bandY = previousBand
         ? Math.max(band!.yMm, previousBand.yMm + previousBand.heightMm + Math.max(previousBand.gapYmm, band!.gapYmm, itemGapY))
-        : band?.yMm ?? PAPER_MARGIN_MM
+        : band?.yMm ?? marginMm
       const shiftY = band ? bandY - band.yMm : 0
       const stackY = last ? last.yMm + shiftY + last.heightMm + itemGapY : 0
       const canStack = !pendingNewRow && band && column && last?.itemId === item.id && stackY + item.heightMm <= bandY + band.heightMm + 0.001
-      let xMm = canStack ? column.xMm : column ? column.xMm + column.widthMm + Math.max(column.gapXmm, itemGapX) : PAPER_MARGIN_MM
+      let xMm = canStack ? column.xMm : column ? column.xMm + column.widthMm + Math.max(column.gapXmm, itemGapX) : marginMm
       let yMm = canStack ? stackY : bandY
       const newBand = !band || pendingNewRow || xMm + item.widthMm > right + 0.001
-      if (newBand && band) { xMm = PAPER_MARGIN_MM; yMm = band.yMm + band.heightMm + Math.max(band.gapYmm, itemGapY) }
+      if (newBand && band) { xMm = marginMm; yMm = band.yMm + band.heightMm + Math.max(band.gapYmm, itemGapY) }
       // Only commit a row/shift after a successful placement. Explicit row breaks
       // remain pending on failure so later small patterns cannot backfill above them.
       const bandBottom = newBand ? yMm + item.heightMm : bandY + Math.max(band!.heightMm, item.heightMm)
@@ -144,17 +145,17 @@ export function arrangeItems(options: ArrangeOptions): ArrangeResult {
       placements.push(slot)
       pendingNewRow = false
     }
-    const remainingHeight = paper.heightMm - PAPER_MARGIN_MM * 2 - bands.reduce((sum, band) => sum + band.heightMm, 0)
-    let nextY = PAPER_MARGIN_MM
+    const remainingHeight = paper.heightMm - marginMm * 2 - bands.reduce((sum, band) => sum + band.heightMm, 0)
+    let nextY = marginMm
     for (const band of bands) {
       const bandY = autoY ? bands.length === 1 ? (paper.heightMm - band.heightMm) / 2 : nextY : band.yMm
       const usedWidth = band.columns.reduce((sum, column) => sum + column.widthMm, 0)
       const lastColumn = band.columns[band.columns.length - 1]!
-      const bandWidth = lastColumn.xMm + lastColumn.widthMm - PAPER_MARGIN_MM
+      const bandWidth = lastColumn.xMm + lastColumn.widthMm - marginMm
       const columnGap = autoX && band.columns.length > 1
-        ? (paper.widthMm - PAPER_MARGIN_MM * 2 - usedWidth) / (band.columns.length - 1) : gapXmm
-      const centerShift = (paper.widthMm - bandWidth) / 2 - PAPER_MARGIN_MM
-      let nextX = band.columns.length > 1 ? PAPER_MARGIN_MM : (paper.widthMm - bandWidth) / 2
+        ? (paper.widthMm - marginMm * 2 - usedWidth) / (band.columns.length - 1) : gapXmm
+      const centerShift = (paper.widthMm - bandWidth) / 2 - marginMm
+      let nextX = band.columns.length > 1 ? marginMm : (paper.widthMm - bandWidth) / 2
       for (const column of band.columns) {
         for (const slot of column.slots) { slot.xMm += autoX ? nextX - column.xMm : centerShift; slot.yMm += bandY - band.yMm }
         nextX += column.widthMm + columnGap
@@ -164,8 +165,10 @@ export function arrangeItems(options: ArrangeOptions): ArrangeResult {
     return { placements, overflow: requested - placements.length }
   }
   if (mode === 'balanced') {
-    balancedMarginX = Math.min(5, (paper.widthMm - Math.max(...ordered.map((item) => item.widthMm))) / 2)
-    const marginY = Math.min(5, (paper.heightMm - Math.max(...ordered.map((item) => item.heightMm))) / 2)
+    // Preserve the balanced layout's preferred 5mm inset at the default setting.
+    const preferredMargin = marginMm === DEFAULT_PAPER_MARGIN_MM ? 5 : marginMm
+    balancedMarginX = Math.min(preferredMargin, (paper.widthMm - Math.max(...ordered.map((item) => item.widthMm))) / 2)
+    const marginY = Math.min(preferredMargin, (paper.heightMm - Math.max(...ordered.map((item) => item.heightMm))) / 2)
     const right = paper.widthMm - balancedMarginX
     const bottom = paper.heightMm - marginY
     const pack = (quantity: number): Placement[] | null => {
@@ -208,7 +211,7 @@ export function arrangeItems(options: ArrangeOptions): ArrangeResult {
     }
   } else {
     return { placements: packStackedBands(ordered, paper, gapXmm, gapYmm,
-      PAPER_MARGIN_MM, PAPER_MARGIN_MM, false, !!options.autoGap)!, overflow: 0 }
+      marginMm, marginMm, false, !!options.autoGap)!, overflow: 0 }
   }
   if (placements.length) {
     const rows = new Map<number, Placement[]>()
@@ -220,14 +223,14 @@ export function arrangeItems(options: ArrangeOptions): ArrangeResult {
     if (options.autoGap) {
       const rowList = [...rows.values()]
       const heights = rowList.map((row) => Math.max(...row.map((placement) => placement.heightMm)))
-      const remainingHeight = paper.heightMm - PAPER_MARGIN_MM * 2 - heights.reduce((sum, height) => sum + height, 0)
-      let nextY = PAPER_MARGIN_MM
+      const remainingHeight = paper.heightMm - marginMm * 2 - heights.reduce((sum, height) => sum + height, 0)
+      let nextY = marginMm
       rowList.forEach((row, rowIndex) => {
         const rowY = rowList.length === 1
           ? (paper.heightMm - heights[0]) / 2
           : remainingHeight >= 0 ? nextY : row[0].yMm
-        const remainingWidth = paper.widthMm - PAPER_MARGIN_MM * 2 - row.reduce((sum, placement) => sum + placement.widthMm, 0)
-        let nextX = PAPER_MARGIN_MM
+        const remainingWidth = paper.widthMm - marginMm * 2 - row.reduce((sum, placement) => sum + placement.widthMm, 0)
+        let nextX = marginMm
         row.forEach((placement, index) => {
           if (row.length === 1) placement.xMm = (paper.widthMm - placement.widthMm) / 2
           else if (remainingWidth >= 0) {

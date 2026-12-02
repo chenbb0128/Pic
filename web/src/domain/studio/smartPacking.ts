@@ -1,5 +1,5 @@
 import type { ArrangeResult, LayoutItem, PaperSize, Placement, SmartGrouping } from './layout'
-import { PAPER_MARGIN_MM } from './paperBounds'
+import { DEFAULT_PAPER_MARGIN_MM } from './paperBounds'
 import { improveContourPacking } from './contourPacking'
 import { arrangeGroupedItems } from './groupedPacking'
 
@@ -40,13 +40,14 @@ export function arrangeSmartItems(
   reserved: Placement[] = [],
   grouping: SmartGrouping = 'free',
 ): ArrangeResult {
+  const marginMm = paper.marginMm ?? DEFAULT_PAPER_MARGIN_MM
   const ordered = items.filter((item) => item.selected).map((item) => ({
     ...item,
     quantity: Number.isFinite(item.quantity) ? Math.min(500, Math.max(0, Math.floor(item.quantity))) : 0,
   })).sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || Number(!!b.important) - Number(!!a.important) || b.widthMm * b.heightMm - a.widthMm * a.heightMm)
   const requested = ordered.reduce((sum, item) => sum + item.quantity, 0)
   let placements: Placement[] = []
-  if (!Number.isFinite(paper.widthMm) || !Number.isFinite(paper.heightMm) || paper.widthMm <= PAPER_MARGIN_MM * 2 || paper.heightMm <= PAPER_MARGIN_MM * 2) {
+  if (!Number.isFinite(paper.widthMm) || !Number.isFinite(paper.heightMm) || paper.widthMm <= marginMm * 2 || paper.heightMm <= marginMm * 2) {
     return { placements, overflow: requested }
   }
   if (grouping !== 'free') {
@@ -62,9 +63,9 @@ export function arrangeSmartItems(
 
   // Reserve the paper margin; padding right/bottom accounts for inter-pattern gaps.
   let freeRects: Rect[] = [{
-    x: PAPER_MARGIN_MM, y: PAPER_MARGIN_MM,
-    width: paper.widthMm - PAPER_MARGIN_MM * 2 + gapXmm,
-    height: paper.heightMm - PAPER_MARGIN_MM * 2 + gapYmm,
+    x: marginMm, y: marginMm,
+    width: paper.widthMm - marginMm * 2 + gapXmm,
+    height: paper.heightMm - marginMm * 2 + gapYmm,
   }]
   for (const slot of reserved) {
     freeRects = subtractRect(freeRects, {
