@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { CHRISTMAS_FACE_PACK, getFaceSlotCount } from '../domain/facePack/christmasPack'
 import { defaultGlobalFaceAdjust, defaultSlotOverride } from '../domain/facePack/types'
@@ -13,6 +15,15 @@ describe('christmas face pack definition and geometry', () => {
     expect(ids.size).toBe(12)
     const decor = CHRISTMAS_FACE_PACK.slots.find((slot) => slot.kind === 'decor')
     expect(decor?.id).toBe('r2c2-santa-decor')
+    const afro = CHRISTMAS_FACE_PACK.slots.find((slot) => slot.id === 'r1c3-afro-wreath')
+    expect(afro?.kind).toBe('open-hood')
+
+    // Every configured official PNG asset exists under public/
+    for (const slot of CHRISTMAS_FACE_PACK.slots) {
+      const diskPath = path.resolve(__dirname, '../../public', slot.assetUrl.replace(/^\//, ''))
+      expect(fs.existsSync(diskPath)).toBe(true)
+      expect(fs.statSync(diskPath).size).toBeGreaterThan(10_000)
+    }
   })
 
   it('estimates face anchor from alpha silhouette when photo has transparent background', () => {
@@ -85,7 +96,13 @@ describe('christmas face pack definition and geometry', () => {
     const paper = { widthMm: 144, heightMm: 210 }
     const canvasW = 720
     const canvasH = 1050
-    const contentRect = computeSheetContentRect(canvasW, canvasH, paper, false)
+    const contentRect = computeSheetContentRect(
+      canvasW,
+      canvasH,
+      paper,
+      false,
+      CHRISTMAS_FACE_PACK.sheetAspectRatio,
+    )
 
     for (const slot of CHRISTMAS_FACE_PACK.slots) {
       const rect = computeSlotPixelRect(slot, contentRect)

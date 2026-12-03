@@ -252,7 +252,14 @@ export function computeSlotFacePlacement(
   const anchorFaceH = Math.max(1, anchor.radiusY * 2 * sourceSize.height)
 
   // Slight bleed factor ensures full coverage of the face opening with zero empty gaps around the rim.
-  const bleed = slot.kind === 'full-hood' ? 1.16 : slot.kind === 'hat-beard' ? 1.1 : 1.06
+  const bleed =
+    slot.kind === 'full-hood'
+      ? 1.16
+      : slot.kind === 'open-hood'
+        ? 1.13
+        : slot.kind === 'hat-beard'
+          ? 1.12
+          : 1.08
   const baseScale = Math.max(winW / anchorFaceW, winH / anchorFaceH) * bleed
   const finalScale = Math.max(0.05, baseScale * globalAdjust.scale * slotOverride.scale)
 

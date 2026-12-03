@@ -1,4 +1,4 @@
-export type FaceSlotKind = 'full-hood' | 'hat-beard' | 'top-hat' | 'decor'
+export type FaceSlotKind = 'full-hood' | 'open-hood' | 'hat-beard' | 'top-hat' | 'decor'
 
 export type CheekOverlayKind = 'none' | 'snowflakes'
 
@@ -69,6 +69,8 @@ export interface FacePackSlot {
   innerShadow: number
   /** Drop-in transparent PNG path under public/face-packs/... */
   assetUrl: string
+  /** Optional stacking order on the sheet (higher renders on top, default 0). */
+  zIndex?: number
   /** Optional decorative overlay rendered over the cheeks. */
   cheekOverlay?: CheekOverlayKind
   /** Short operator hint shown in the slot inspector. */
@@ -81,6 +83,8 @@ export interface FacePackDefinition {
   subtitle: string
   defaultPaperWidthMm: number
   defaultPaperHeightMm: number
+  /** Native template sheet width / height ratio to preserve exact prop proportions across papers. */
+  sheetAspectRatio?: number
   slots: FacePackSlot[]
 }
 

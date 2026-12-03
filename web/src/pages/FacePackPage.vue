@@ -81,6 +81,7 @@ const customAssetUrls = reactive<Record<string, string | undefined>>({})
 const globalAdjust = reactive<GlobalFaceAdjust>(defaultGlobalFaceAdjust())
 const lightingStrength = ref(DEFAULT_PORTRAIT_LIGHTING)
 const innerShadowEnabled = ref(true)
+const cheekStickersEnabled = ref(true)
 const previewBackdrop = ref<'dark' | 'checker' | 'white'>('dark')
 const watermarkEnabled = ref(false)
 const watermarkText = ref('仅供确认 · 禁止盗用')
@@ -140,7 +141,11 @@ const selectedSlotOverride = computed<SlotTransformOverride>(() => {
 })
 
 const customAssetCount = computed(() =>
-  pack.slots.filter((slot) => slotAssets[slot.id]?.isCustomAsset || slotAssets[slot.id]?.isPlaceholder === false).length,
+  pack.slots.filter((slot) => slotAssets[slot.id]?.isCustomAsset).length,
+)
+
+const officialAssetCount = computed(() =>
+  pack.slots.filter((slot) => slotAssets[slot.id] && !slotAssets[slot.id]?.isPlaceholder).length,
 )
 
 const customPhotoSlotCount = computed(() =>
@@ -214,6 +219,7 @@ function drawPreviewNow(): void {
     slotOverrides,
     lightingStrength: lightingStrength.value,
     innerShadowEnabled: innerShadowEnabled.value,
+    cheekStickersEnabled: cheekStickersEnabled.value,
     numberingEnabled: numberingEnabled.value,
     footerText: composedFooter.value,
     previewMode: true,
@@ -238,6 +244,7 @@ watch(
     primaryEntry,
     lightingStrength,
     innerShadowEnabled,
+    cheekStickersEnabled,
     watermarkEnabled,
     watermarkText,
     selectedSlotId,
@@ -542,7 +549,13 @@ function onCanvasPointerDown(event: PointerEvent): void {
   if (slot.kind === 'decor') return
   if (!slotOverrides[slot.id]) slotOverrides[slot.id] = defaultSlotOverride()
 
-  const contentRect = computeSheetContentRect(canvas.width, canvas.height, activePaper.value, numberingEnabled.value)
+  const contentRect = computeSheetContentRect(
+    canvas.width,
+    canvas.height,
+    activePaper.value,
+    numberingEnabled.value,
+    pack.sheetAspectRatio,
+  )
   const slotRect = computeSlotPixelRect(slot, contentRect)
   const domRect = canvas.getBoundingClientRect()
   const win = slot.kind === 'full-hood' && slotAssets[slot.id]?.detectedHole
@@ -709,6 +722,7 @@ async function handleExport(): Promise<void> {
       slotOverrides,
       lightingStrength: lightingStrength.value,
       innerShadowEnabled: innerShadowEnabled.value,
+      cheekStickersEnabled: cheekStickersEnabled.value,
       numberingEnabled: numberingEnabled.value,
       footerText: composedFooter.value,
       onProgress: (done, total) => {
@@ -756,6 +770,7 @@ onBeforeUnmount(() => {
 
 const kindLabelMap: Record<FacePackSlot['kind'], string> = {
   'full-hood': '全包头套',
+  'open-hood': '半包露下巴',
   'hat-beard': '帽 + 胡子',
   'top-hat': '顶帽露下巴',
   decor: '纯装饰位',
@@ -812,9 +827,15 @@ const kindLabelMap: Record<FacePackSlot['kind'], string> = {
         </div>
         <span
           class="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold"
-          :class="customAssetCount > 0 ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'"
+          :class="officialAssetCount === pack.slots.length ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'"
         >
-          {{ customAssetCount > 0 ? `已替换 ${customAssetCount}/12 素材` : '占位素材模式' }}
+          {{
+            customAssetCount > 0
+              ? `已替换 ${customAssetCount} 格素材`
+              : officialAssetCount === pack.slots.length
+                ? '✓ 正式模板已加载'
+                : `已加载 ${officialAssetCount}/${pack.slots.length} 素材`
+          }}
         </span>
       </div>
 
@@ -994,6 +1015,10 @@ const kindLabelMap: Record<FacePackSlot['kind'], string> = {
             <label class="inline-flex cursor-pointer items-center gap-1.5">
               <input v-model="innerShadowEnabled" type="checkbox" class="rounded accent-rose-600" />
               <span>头套内阴影</span>
+            </label>
+            <label class="inline-flex cursor-pointer items-center gap-1.5">
+              <input v-model="cheekStickersEnabled" type="checkbox" class="rounded accent-rose-600" />
+              <span>脸颊雪花贴</span>
             </label>
             <label class="inline-flex cursor-pointer items-center gap-1.5">
               <input v-model="watermarkEnabled" type="checkbox" class="rounded accent-rose-600" />

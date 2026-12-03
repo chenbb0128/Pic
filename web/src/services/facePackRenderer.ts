@@ -12,7 +12,7 @@ import {
   type SlotTransformOverride,
 } from '../domain/facePack/types'
 import { computeSlotFacePlacement } from './faceAnchor'
-import { applySoftOvalMask } from './facePackMask'
+import { applyLowerChinOvalMask, applySoftOvalMask } from './facePackMask'
 import { getLitPortraitSource } from './portraitLighting'
 import { imageHasTransparentBackground } from './faceCutoutClient'
 import { canvasPng, tiledCanvasPng, type LocalImage } from './studioImage'
@@ -41,6 +41,7 @@ export interface RenderFacePackOptions {
   slotOverrides?: Record<string, SlotTransformOverride | undefined>
   lightingStrength?: number
   innerShadowEnabled?: boolean
+  cheekStickersEnabled?: boolean
   numberingEnabled?: boolean
   footerText?: string
   previewMode?: boolean
@@ -56,48 +57,56 @@ export interface ExportFacePackOptions extends Omit<RenderFacePackOptions, 'prev
 
 /**
  * Computes the content area inside the output canvas, reserving the 3mm numbering strip
- * when footer numbering is enabled (matches `numberedPaper` + `drawStudioFooter`).
+ * when footer numbering is enabled, and containing `sheetAspectRatio` (if specified) so
+ * template proportions never stretch across A5 / A4 / A6 / custom papers.
  */
 export function computeSheetContentRect(
   canvasWidth: number,
   canvasHeight: number,
   paper: PaperSize,
   numberingEnabled: boolean,
+  sheetAspectRatio?: number,
 ): PixelRect {
   const totalPaper = numberedPaper(paper, numberingEnabled)
   const contentWidth = (paper.widthMm / totalPaper.widthMm) * canvasWidth
   const contentHeight = (paper.heightMm / totalPaper.heightMm) * canvasHeight
 
-  // Keep the sheet's natural pack aspect ratio centered inside the paper content area
-  // so switching between A5 / A4 / A6 / custom paper never stretches headwear or faces.
-  const marginX = contentWidth * 0.02
-  const marginY = contentHeight * 0.02
+  const marginX = contentWidth * 0.015
+  const marginY = contentHeight * 0.015
   const usableW = Math.max(1, contentWidth - marginX * 2)
   const usableH = Math.max(1, contentHeight - marginY * 2)
+
+  if (sheetAspectRatio && Number.isFinite(sheetAspectRatio) && sheetAspectRatio > 0) {
+    const scale = Math.min(usableW / sheetAspectRatio, usableH)
+    const fitW = scale * sheetAspectRatio
+    const fitH = scale
+    return {
+      x: marginX + (usableW - fitW) / 2,
+      y: marginY + (usableH - fitH) / 2,
+      w: fitW,
+      h: fitH,
+    }
+  }
 
   return { x: marginX, y: marginY, w: usableW, h: usableH }
 }
 
 /**
- * Computes a square (1:1) pixel rect centered within the slot's grid cell inside `contentRect`.
- * Keeping props square preserves natural aspect ratio of both procedural and formal PNG headwear.
+ * Computes the exact pixel rect of a slot inside `contentRect`, preserving its native
+ * template bounding-box proportions.
  */
 export function computeSlotPixelRect(slot: FacePackSlot, contentRect: PixelRect): PixelRect {
-  const cellX = contentRect.x + slot.box.x * contentRect.w
-  const cellY = contentRect.y + slot.box.y * contentRect.h
-  const cellW = slot.box.w * contentRect.w
-  const cellH = slot.box.h * contentRect.h
-  const side = Math.min(cellW, cellH)
   return {
-    x: cellX + (cellW - side) / 2,
-    y: cellY + (cellH - side) / 2,
-    w: side,
-    h: side,
+    x: contentRect.x + slot.box.x * contentRect.w,
+    y: contentRect.y + slot.box.y * contentRect.h,
+    w: slot.box.w * contentRect.w,
+    h: slot.box.h * contentRect.h,
   }
 }
 
 /**
  * Hit-tests canvas pixel coordinates against all slots in the pack.
+ * Tests face slots first so decorative neighbors with wide transparent corners don't steal clicks.
  */
 export function hitTestFacePackSlot(
   x: number,
@@ -108,9 +117,18 @@ export function hitTestFacePackSlot(
   paper: PaperSize,
   numberingEnabled: boolean,
 ): FacePackSlot | null {
-  const contentRect = computeSheetContentRect(canvasWidth, canvasHeight, paper, numberingEnabled)
-  for (let i = pack.slots.length - 1; i >= 0; i--) {
-    const slot = pack.slots[i]!
+  const contentRect = computeSheetContentRect(
+    canvasWidth,
+    canvasHeight,
+    paper,
+    numberingEnabled,
+    pack.sheetAspectRatio,
+  )
+  const ordered = [
+    ...pack.slots.filter((slot) => slot.kind !== 'decor'),
+    ...pack.slots.filter((slot) => slot.kind === 'decor'),
+  ]
+  for (const slot of ordered) {
     const rect = computeSlotPixelRect(slot, contentRect)
     if (x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h) {
       return slot
@@ -137,10 +155,30 @@ function drawInnerHoleShadow(
   const grad = ctx.createRadialGradient(0, -0.04, 0.72, 0, 0, 1.06)
   grad.addColorStop(0, 'rgba(30, 18, 12, 0)')
   grad.addColorStop(0.76, `rgba(30, 18, 12, ${(0.08 * intensity).toFixed(3)})`)
-  grad.addColorStop(1, `rgba(25, 14, 10, ${(0.34 * intensity).toFixed(3)})`)
+  grad.addColorStop(1, `rgba(25, 14, 10, ${(0.32 * intensity).toFixed(3)})`)
   ctx.fillStyle = grad
   ctx.beginPath()
   ctx.arc(0, 0, 1.06, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.restore()
+}
+
+function drawCheekSnowflake(ctx: CanvasRenderingContext2D, x: number, y: number, r: number): void {
+  ctx.save()
+  ctx.translate(x, y)
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)'
+  ctx.lineWidth = Math.max(1.2, r * 0.22)
+  ctx.lineCap = 'round'
+  for (let i = 0; i < 6; i++) {
+    ctx.rotate(Math.PI / 3)
+    ctx.beginPath()
+    ctx.moveTo(0, 0)
+    ctx.lineTo(0, -r)
+    ctx.stroke()
+  }
+  ctx.fillStyle = '#fda4af'
+  ctx.beginPath()
+  ctx.arc(0, 0, r * 0.28, 0, Math.PI * 2)
   ctx.fill()
   ctx.restore()
 }
@@ -156,11 +194,11 @@ function drawSlotPlaceholderGuide(
   const rx = Math.max(6, (win.w * slotW) / 2)
   const ry = Math.max(6, (win.h * slotH) / 2)
   ctx.save()
-  ctx.fillStyle = 'rgba(241, 245, 249, 0.14)'
+  ctx.fillStyle = 'rgba(241, 245, 249, 0.12)'
   ctx.beginPath()
   ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2)
   ctx.fill()
-  ctx.strokeStyle = 'rgba(226, 232, 240, 0.45)'
+  ctx.strokeStyle = 'rgba(226, 232, 240, 0.4)'
   ctx.setLineDash([Math.max(3, slotW * 0.018), Math.max(3, slotW * 0.014)])
   ctx.lineWidth = Math.max(1.2, slotW * 0.008)
   ctx.stroke()
@@ -177,6 +215,7 @@ function renderSingleSlotToBuffer(
   override: SlotTransformOverride,
   lightingStrength: number,
   innerShadowEnabled: boolean,
+  cheekStickersEnabled: boolean,
   previewMode: boolean,
 ): HTMLCanvasElement {
   const buffer = document.createElement('canvas')
@@ -216,6 +255,8 @@ function renderSingleSlotToBuffer(
     bctx.drawImage(litSource, -placement.anchorSrcX, -placement.anchorSrcY)
     bctx.restore()
 
+    const hasAlpha = imageHasTransparentBackground(entry.photo.image)
+
     // Anti-leak masking by headwear type
     if (slot.kind === 'full-hood') {
       if (asset?.clipMaskCanvas) {
@@ -233,36 +274,52 @@ function renderSingleSlotToBuffer(
           0.1,
         )
       }
-    } else if (slot.kind === 'hat-beard') {
-      // Soft cheek oval prevents rectangular left/right corners from protruding between hat & beard.
-      const hasAlpha = imageHasTransparentBackground(entry.photo.image)
+    } else if (slot.kind === 'open-hood') {
+      // Top/left/right guarded by open-arch flood-fill mask; lower chin rounded when photo is opaque.
+      if (asset?.clipMaskCanvas) {
+        bctx.save()
+        bctx.globalCompositeOperation = 'destination-in'
+        bctx.drawImage(asset.clipMaskCanvas, 0, 0, bufW, bufH)
+        bctx.restore()
+      }
       if (!hasAlpha) {
-        applySoftOvalMask(
+        applyLowerChinOvalMask(
           bctx,
+          bufW,
+          bufH,
           effectiveWindow.cx * bufW,
           effectiveWindow.cy * bufH,
           effectiveWindow.w * bufW * 0.56,
-          effectiveWindow.h * bufH * 0.62,
-          0.16,
+          effectiveWindow.h * bufH * 0.56,
+          0.76,
+          0.12,
         )
       }
-    } else if (slot.kind === 'top-hat') {
-      // If user applied AI cutout or uploaded a transparent head PNG, preserve exact natural chin!
-      // Otherwise apply a soft round baby-head oval mask so it never shows a square crop.
-      const hasAlpha = imageHasTransparentBackground(entry.photo.image)
+    } else if (slot.kind === 'hat-beard') {
       if (!hasAlpha) {
         applySoftOvalMask(
           bctx,
           effectiveWindow.cx * bufW,
           effectiveWindow.cy * bufH,
-          effectiveWindow.w * bufW * 0.52,
-          effectiveWindow.h * bufH * 0.54,
-          0.14,
+          effectiveWindow.w * bufW * 0.55,
+          effectiveWindow.h * bufH * 0.59,
+          0.12,
+        )
+      }
+    } else if (slot.kind === 'top-hat') {
+      if (!hasAlpha) {
+        applySoftOvalMask(
+          bctx,
+          effectiveWindow.cx * bufW,
+          effectiveWindow.cy * bufH,
+          effectiveWindow.w * bufW * 0.54,
+          effectiveWindow.h * bufH * 0.55,
+          0.12,
         )
       }
     }
 
-    // Layer 2: Soft inner plush shadow around the face hole for realistic depth
+    // Layer 2: Soft inner plush shadow around enclosed face hole for realistic depth
     if (innerShadowEnabled && slot.kind === 'full-hood' && slot.innerShadow > 0) {
       drawInnerHoleShadow(bctx, bufW, bufH, effectiveWindow, slot.innerShadow)
     }
@@ -273,6 +330,14 @@ function renderSingleSlotToBuffer(
   // Layer 3: Headwear foreground prop PNG on top
   if (asset) {
     bctx.drawImage(asset.source, 0, 0, bufW, bufH)
+  }
+
+  // Layer 4: Optional delicate cheek snowflake stickers (matching sample reference sheet)
+  if (entry && cheekStickersEnabled && slot.cheekOverlay === 'snowflakes' && asset && !asset.isPlaceholder) {
+    const r = Math.max(2.5, Math.min(bufW, bufH) * 0.024)
+    const cy = (effectiveWindow.cy + effectiveWindow.h * 0.14) * bufH
+    drawCheekSnowflake(bctx, (effectiveWindow.cx - effectiveWindow.w * 0.25) * bufW, cy, r)
+    drawCheekSnowflake(bctx, (effectiveWindow.cx + effectiveWindow.w * 0.25) * bufW, cy, r)
   }
 
   return buffer
@@ -298,6 +363,7 @@ export function renderFacePackSheet(
     slotOverrides = {},
     lightingStrength = 15,
     innerShadowEnabled = true,
+    cheekStickersEnabled = true,
     numberingEnabled = false,
     footerText = '',
     previewMode = false,
@@ -310,9 +376,17 @@ export function renderFacePackSheet(
   context.imageSmoothingEnabled = true
   context.imageSmoothingQuality = 'high'
 
-  const contentRect = computeSheetContentRect(width, height, paper, numberingEnabled)
+  const contentRect = computeSheetContentRect(
+    width,
+    height,
+    paper,
+    numberingEnabled,
+    pack.sheetAspectRatio,
+  )
 
-  for (const slot of pack.slots) {
+  const orderedSlots = [...pack.slots].sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0))
+
+  for (const slot of orderedSlots) {
     const rect = computeSlotPixelRect(slot, contentRect)
     const bufW = Math.max(16, Math.round(rect.w))
     const bufH = Math.max(16, Math.round(rect.h))
@@ -330,14 +404,18 @@ export function renderFacePackSheet(
       override,
       lightingStrength,
       innerShadowEnabled,
+      cheekStickersEnabled,
       previewMode,
     )
     context.drawImage(buffer, rect.x, rect.y, rect.w, rect.h)
     buffer.width = 0
     buffer.height = 0
+  }
 
-    // Interactive preview overlays (never drawn during export)
-    if (previewMode) {
+  // Interactive preview overlays drawn after all slots so frames sit cleanly on top
+  if (previewMode) {
+    for (const slot of pack.slots) {
+      const rect = computeSlotPixelRect(slot, contentRect)
       const isSelected = selectedSlotId === slot.id
       const isHovered = hoveredSlotId === slot.id
       const hasCustomPhoto = Boolean(slotEntries[slot.id])
@@ -347,7 +425,7 @@ export function renderFacePackSheet(
         context.strokeStyle = isSelected ? '#ec4899' : 'rgba(244, 114, 182, 0.72)'
         context.lineWidth = Math.max(2, width * 0.0026)
         if (!isSelected) context.setLineDash([6, 4])
-        const pad = Math.max(2, width * 0.003)
+        const pad = Math.max(2, width * 0.002)
         context.strokeRect(rect.x - pad, rect.y - pad, rect.w + pad * 2, rect.h + pad * 2)
         context.restore()
       }

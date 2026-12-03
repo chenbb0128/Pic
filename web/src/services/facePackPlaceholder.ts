@@ -1,5 +1,5 @@
 import type { FacePackSlot, SlotResolvedAsset } from '../domain/facePack/types'
-import { analyzeHeadwearMask, buildClipMaskCanvas } from './facePackMask'
+import { analyzeHeadwearMask, analyzeOpenHoodMask, buildClipMaskCanvas } from './facePackMask'
 
 const PLACEHOLDER_SIZE = 512
 const MASK_ANALYSIS_MAX_SIDE = 256
@@ -825,7 +825,7 @@ function analyzeSourceForSlot(
   slot: FacePackSlot,
   source: HTMLImageElement | HTMLCanvasElement,
 ): { clipMaskCanvas: HTMLCanvasElement | null; detectedHole: SlotResolvedAsset['detectedHole'] } {
-  if (slot.kind !== 'full-hood') {
+  if (slot.kind !== 'full-hood' && slot.kind !== 'open-hood') {
     return { clipMaskCanvas: null, detectedHole: null }
   }
   const srcW = source instanceof HTMLImageElement ? source.naturalWidth : source.width
@@ -846,7 +846,10 @@ function analyzeSourceForSlot(
   ctx.drawImage(source, 0, 0, w, h)
   try {
     const pixels = ctx.getImageData(0, 0, w, h).data
-    const analysis = analyzeHeadwearMask(pixels, w, h, { alphaThreshold: 16, erodePx: 2 })
+    const analysis =
+      slot.kind === 'open-hood'
+        ? analyzeOpenHoodMask(pixels, w, h, { alphaThreshold: 16, erodePx: 2 })
+        : analyzeHeadwearMask(pixels, w, h, { alphaThreshold: 16, erodePx: 2 })
     const clipMaskCanvas = buildClipMaskCanvas(analysis)
     return { clipMaskCanvas, detectedHole: analysis.holeBounds }
   } catch {
