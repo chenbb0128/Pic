@@ -5,7 +5,7 @@ import { fitSizeMm, originalSizeMm, resizeAssetSize, rotatedBounds } from '../do
 import { DIRECT_CANVAS_MAX_PIXELS, exportSize } from '../domain/studio/exportSize'
 import { flattenGroups, lockGroup, mergeGroups, type LockedGroup } from '../domain/studio/groups'
 import { imageSizePresets } from '../domain/studio/imageSizeConversion'
-import { arrangeItems, customItemGap, orientedPaperSize, paperSize, type LayoutMode, type Orientation, type PaperPreset, type PaperSize, type Placement, type SmartGrouping } from '../domain/studio/layout'
+import { arrangeItems, customItemGap, DEFAULT_SPLIT_TEMPLATE, orientedPaperSize, paperSize, SPLIT_TEMPLATES, type LayoutMode, type Orientation, type PaperPreset, type PaperSize, type Placement, type SmartGrouping, type SplitTemplate } from '../domain/studio/layout'
 import { distributePlacements, resizePlacement, resizePlacementFromCorner, selectPlacementsInBox, type ResizeCorner } from '../domain/studio/placementAdjustments'
 import { clampPaperPosition, DEFAULT_PAPER_MARGIN_MM, outsidePaperMargin } from '../domain/studio/paperBounds'
 import { DEFAULT_PATTERN_GAP_MM, findSpacingConflict, MIN_PATTERN_GAP_MM, normalizePatternGap, type PlacementContour } from '../domain/studio/patternSpacing'
@@ -89,6 +89,8 @@ interface StudioBoard {
   sheetIndex: number | ''
   mode: LayoutMode
   grouping: SmartGrouping
+  splitTemplate?: SplitTemplate
+  splitAutoRotate?: boolean
   gapXmm: number
   gapYmm: number
   autoGap: boolean
@@ -128,6 +130,9 @@ let clearingDownloadedFooter = false
 const mode = ref<LayoutMode>('custom')
 const grouping = ref<SmartGrouping>('free')
 const groupingOptions = [{ value: 'free', label: '尽量填满' }, { value: 'rows', label: '同类按行' }, { value: 'columns', label: '同类按列' }] as const
+const splitTemplate = ref<SplitTemplate>(DEFAULT_SPLIT_TEMPLATE)
+const splitAutoRotate = ref(true)
+const splitTemplateOptions = SPLIT_TEMPLATES
 const gapXmm = ref(DEFAULT_PATTERN_GAP_MM)
 const gapYmm = ref(DEFAULT_PATTERN_GAP_MM)
 const autoGap = ref(false)
@@ -209,10 +214,15 @@ function arrangeAssets(source: StudioAsset[], reserved: Placement[]) {
     autoGap: autoGap.value,
     mode: mode.value,
     grouping: grouping.value,
+    splitTemplate: splitTemplate.value,
+    splitAutoRotate: splitAutoRotate.value,
     reserved,
     items: source.map((asset, index) => ({
       id: asset.id,
       ...rotatedBounds(asset.widthMm, asset.heightMm, asset.rotationDeg),
+      sourceWidthMm: asset.widthMm,
+      sourceHeightMm: asset.heightMm,
+      rotationDeg: asset.rotationDeg,
       quantity: asset.quantity,
       selected: asset.selected && !asset.lockedGroupId,
       priority: source.length - index,
@@ -236,7 +246,7 @@ function overlaps(a: Placement, b: Placement): boolean {
 }
 function calculateLayout(source: StudioAsset[], reserved: Placement[]) {
   const result = arrangeAssets(source, reserved)
-  const normal = mode.value === 'smart' || mode.value === 'neat' ? result.placements : result.placements.filter(slot =>
+  const normal = mode.value === 'smart' || mode.value === 'neat' || mode.value === 'split' ? result.placements : result.placements.filter(slot =>
     reserved.every(locked => !overlaps(slot, locked)))
   return { placements: normal, overflow: result.overflow + result.placements.length - normal.length }
 }
@@ -246,9 +256,10 @@ function spacingContours(source: StudioAsset[]): PlacementContour {
   return slot => {
     const asset = byId.get(slot.itemId)
     if (!asset) return undefined
-    const bounds = rotatedBounds(asset.widthMm, asset.heightMm, asset.rotationDeg)
+    const rotationDeg = slot.rotationDeg ?? asset.rotationDeg
+    const bounds = rotatedBounds(asset.widthMm, asset.heightMm, rotationDeg)
     const scale = slot.widthMm / bounds.widthMm
-    return imageContour(asset.image, asset.widthMm * scale, asset.heightMm * scale, asset.rotationDeg, asset.ratioLocked)
+    return imageContour(asset.image, asset.widthMm * scale, asset.heightMm * scale, rotationDeg, asset.ratioLocked)
   }
 }
 const placedContours = computed(() => spacingContours(placedAssets.value))
@@ -303,7 +314,7 @@ function snapshotBoard(): StudioBoard {
     customWidth: customWidth.value, customHeight: customHeight.value, marginMm: marginMm.value, dpi: dpi.value,
     numberingEnabled: numberingEnabled.value, footerPrefix: footerPrefix.value, footerText: footerText.value,
     sheetTotal: sheetTotal.value, sheetIndex: sheetIndex.value,
-    mode: mode.value, grouping: grouping.value, gapXmm: gapXmm.value, gapYmm: gapYmm.value,
+    mode: mode.value, grouping: grouping.value, splitTemplate: splitTemplate.value, splitAutoRotate: splitAutoRotate.value, gapXmm: gapXmm.value, gapYmm: gapYmm.value,
     autoGap: autoGap.value, useContours: useContours.value,
     assets: assets.value.map((asset) => ({ ...asset })),
     groups: groups.value.map((group) => ({ ...group, itemIds: [...group.itemIds], placements: group.placements.map((slot) => ({ ...slot })) })),
@@ -378,6 +389,8 @@ function selectBoard(index: number): void {
     sheetIndex.value = normalizeSheetCount(saved.sheetIndex)
     mode.value = saved.mode
     grouping.value = saved.grouping
+    splitTemplate.value = saved.splitTemplate ?? DEFAULT_SPLIT_TEMPLATE
+    splitAutoRotate.value = saved.splitAutoRotate ?? true
     gapXmm.value = normalizePatternGap(saved.gapXmm)
     gapYmm.value = normalizePatternGap(saved.gapYmm)
     autoGap.value = saved.autoGap
@@ -449,10 +462,32 @@ function releaseUnusedImage(url: string): void {
   URL.revokeObjectURL(url)
 }
 
+function autoLayoutIfSplit(): void {
+  if (mode.value !== 'split' || exporting.value || uploading.value) return
+  if (!assets.value.some((asset) => asset.selected && !asset.lockedGroupId)) return
+  resetLayout()
+}
+
+function selectMode(value: LayoutMode): void {
+  mode.value = value
+  if (value === 'split') autoLayoutIfSplit()
+}
+
+function selectSplitTemplate(value: SplitTemplate): void {
+  splitTemplate.value = value
+  autoLayoutIfSplit()
+}
+
+function setSplitAutoRotate(value: boolean): void {
+  splitAutoRotate.value = value
+  autoLayoutIfSplit()
+}
+
 function setPaperPreset(value: PaperPreset): void {
   if (preset.value === value) return
   preset.value = value
   if (value === 'A5') setOrientation('portrait')
+  autoLayoutIfSplit()
 }
 
 function setOrientation(value: Orientation): void {
@@ -461,6 +496,7 @@ function setOrientation(value: Orientation): void {
   const width = customWidth.value
   customWidth.value = customHeight.value
   customHeight.value = width
+  autoLayoutIfSplit()
 }
 
 function onGapChange(axis: 'x' | 'y', event: Event): void {
@@ -470,6 +506,10 @@ function onGapChange(axis: 'x' | 'y', event: Event): void {
   gap.value = normalizePatternGap(Number.isFinite(value) ? value : gap.value)
   // Restore the displayed input too when normalization leaves the ref unchanged.
   input.value = String(gap.value)
+  if (mode.value === 'split') {
+    autoLayoutIfSplit()
+    return
+  }
   status.value = !Number.isFinite(value) || value !== gap.value
     ? `间距支持 0～30 的整数毫米，当前为 ${gap.value}mm。`
     : '已保存间距，点击「排版」后应用。'
@@ -530,6 +570,10 @@ function reorderAsset(id: string, target: number): void {
   const [moved] = reordered.splice(index, 1)
   reordered.splice(target, 0, moved!)
   assets.value = reordered
+  if (mode.value === 'split') {
+    autoLayoutIfSplit()
+    return
+  }
   status.value = '已保存图片顺序，点击「排版」后按新顺序排版；当前画板保持不变。'
 }
 
@@ -695,8 +739,15 @@ async function addFiles(files: FileList | null): Promise<void> {
   }
   assets.value = [...assets.value, ...added]
   const oversized = added.filter((asset) => asset.widthMm > paper.value.widthMm - marginMm.value * 2 || asset.heightMm > paper.value.heightMm - marginMm.value * 2).length
-  status.value = `已添加 ${added.length} 张素材${skipped ? `，跳过 ${skipped} 个非图片文件` : ''}，点击「排版」后排入，原排版保持不变。按原像素和图片 DPI 换算尺寸（无 DPI 时使用 ${importDpi} DPI）。${oversized ? `${oversized} 张原尺寸超过纸张可用范围，请调整尺寸或纸张，未自动缩小。` : ''}${errors.join('；')}`
   uploading.value = false
+  if (mode.value === 'split' && added.length > 0) {
+    resetLayout()
+    if (skipped || errors.length) {
+      status.value = `${status.value}${skipped ? `；已跳过 ${skipped} 个非图片文件` : ''}${errors.length ? `；${errors.join('；')}` : ''}`
+    }
+    return
+  }
+  status.value = `已添加 ${added.length} 张素材${skipped ? `，跳过 ${skipped} 个非图片文件` : ''}，点击「排版」后排入，原排版保持不变。按原像素和图片 DPI 换算尺寸（无 DPI 时使用 ${importDpi} DPI）。${oversized ? `${oversized} 张原尺寸超过纸张可用范围，请调整尺寸或纸张，未自动缩小。` : ''}${errors.join('；')}`
 }
 
 function setPaperMargin(event: Event): void {
@@ -704,6 +755,10 @@ function setPaperMargin(event: Event): void {
   const value = input.valueAsNumber
   if (Number.isFinite(value)) marginMm.value = Math.min(30, Math.max(0, Math.round(value)))
   input.value = String(marginMm.value)
+  if (mode.value === 'split') {
+    autoLayoutIfSplit()
+    return
+  }
   status.value = '已保存纸张边距，点击「排版」后应用。'
 }
 
@@ -788,8 +843,9 @@ function render(context: CanvasRenderingContext2D, width: number, height: number
     const h = slot.heightMm * scaleY
     context.save()
     context.translate(x + w / 2, y + h / 2)
-    context.rotate(asset.rotationDeg * Math.PI / 180)
-    const originalBounds = rotatedBounds(asset.widthMm, asset.heightMm, asset.rotationDeg)
+    const rotationDeg = slot.rotationDeg ?? asset.rotationDeg
+    context.rotate(rotationDeg * Math.PI / 180)
+    const originalBounds = rotatedBounds(asset.widthMm, asset.heightMm, rotationDeg)
     const slotScale = slot.widthMm / originalBounds.widthMm
     const drawWidth = asset.widthMm * slotScale * scaleX
     const drawHeight = asset.heightMm * slotScale * scaleY
@@ -914,7 +970,7 @@ function onWorkspaceKeydown(event: KeyboardEvent): void {
   status.value = '已取消画板选择，图片位置和素材勾选保持不变。'
 }
 
-watch([paper, gapXmm, gapYmm, autoGap, mode, grouping, useContours, assets], () => {
+watch([paper, gapXmm, gapYmm, autoGap, mode, grouping, splitTemplate, splitAutoRotate, useContours, assets], () => {
   if (!switchingBoard) {
     layoutPending.value = true
     clearCanvasSelection()
@@ -1181,7 +1237,12 @@ function resetLayout(): void {
   layoutOverflow.value = result.overflow
   layoutPending.value = false
   clearCanvasSelection()
-  status.value = mode.value === 'smart' ? '已按当前排列方式重新智能排版；列表靠前的图片优先，锁组保留原有位置。' : '已重新自动排版；锁组保留原有位置。'
+  const splitLabel = splitTemplateOptions.find((item) => item.value === splitTemplate.value)?.label ?? '上 1 下 2'
+  status.value = mode.value === 'smart'
+    ? '已按当前排列方式重新智能排版；列表靠前的图片优先，锁组保留原有位置。'
+    : mode.value === 'split'
+      ? `已按「分格拼版 · ${splitLabel}」自动排版（共 ${result.placements.length} 格）；可在画布上继续拖动或缩放单张。`
+      : '已重新自动排版；锁组保留原有位置。'
 }
 
 function cycleBackground(): void {
@@ -1413,12 +1474,54 @@ function onSheetCountChange(kind: 'total' | 'index', event: Event): void {
       </details>
       <details open class="studio-settings-section border-b border-[#31415f] px-4 py-2">
         <summary class="studio-section-summary">管理模式</summary>
-        <div class="grid grid-cols-3 gap-1 sm:grid-cols-5">
-          <button v-for="option in ([{ value: 'balanced', label: '均衡', hint: '各图等量' }, { value: 'compact', label: '省料', hint: '大图优先' }, { value: 'custom', label: '定制', hint: '列表顺序逐行' }, { value: 'smart', label: '智能填充', hint: '列表靠前先排' }, { value: 'neat', label: '整齐排版', hint: '分块对齐' }] as const)" :key="option.value" type="button" class="studio-choice studio-mode-choice min-w-0" :class="{ 'is-active': mode === option.value }" :aria-pressed="mode === option.value" @click="mode = option.value"><span class="text-xs font-semibold">{{ option.label }}</span><small class="text-[10px]">{{ option.hint }}</small></button>
+        <div class="grid grid-cols-3 gap-1">
+          <button v-for="option in ([{ value: 'balanced', label: '均衡', hint: '各图等量' }, { value: 'compact', label: '省料', hint: '大图优先' }, { value: 'custom', label: '定制', hint: '列表顺序逐行' }, { value: 'smart', label: '智能填充', hint: '列表靠前先排' }, { value: 'neat', label: '整齐排版', hint: '分块对齐' }, { value: 'split', label: '分格拼版', hint: '上1下2等格' }] as const)" :key="option.value" type="button" class="studio-choice studio-mode-choice min-w-0" :class="{ 'is-active': mode === option.value }" :aria-pressed="mode === option.value" @click="selectMode(option.value)"><span class="text-xs font-semibold">{{ option.label }}</span><small class="text-[10px]">{{ option.hint }}</small></button>
         </div>
         <p v-if="mode === 'custom'" class="mt-2 text-[11px] leading-5 text-[#a9bbe1]">按图片列表从上到下优先满足数量并逐行排版；大图旁的小图可按列纵向叠放。尺寸、数量和留边不变，行内整体居中。</p>
         <p v-if="mode === 'smart'" class="mt-2 text-[11px] leading-5 text-[#a9bbe1]">按图片列表从上到下优先满足数量，再按所选方式填充剩余空间；保持尺寸和角度。{{ autoGap ? '自动间距为 5mm。' : '使用当前横纵间距。' }}</p>
         <p v-if="mode === 'neat'" class="mt-2 text-[11px] leading-5 text-[#a9bbe1]">整齐优先：按尺寸分块对齐，相近宽度的小图可在大图旁纵向叠放。不缩图、不自动旋转，不穿插透明空隙；列表靠前的数量优先，放不下可新建画板排剩余。{{ autoGap ? '自动使用固定 5mm 间距，不拉伸填满。' : '保持当前横纵间距。' }}无锁组时整体居中；有锁组时保留原位并避让。可能比智能填充少排。</p>
+        <template v-if="mode === 'split'">
+          <p class="mt-2 text-[11px] leading-5 text-[#a9bbe1]">按固定分格自动将图片等比放满每格：1 张图自动填满全部格子（如上 1 大 + 下 2 小），多张图按列表顺序依次填入；切换纸张或分格后立即自动排版。</p>
+          <h3 class="mb-1 mt-2 text-xs font-medium text-[#a9bbe1]">分格样式</h3>
+          <div class="grid grid-cols-2 gap-1.5" role="group" aria-label="分格样式">
+            <button
+              v-for="tpl in splitTemplateOptions"
+              :key="tpl.value"
+              type="button"
+              class="studio-choice flex flex-row items-center gap-2 px-2 py-1.5 text-left"
+              :class="{ 'is-active': splitTemplate === tpl.value }"
+              :aria-pressed="splitTemplate === tpl.value"
+              @click="selectSplitTemplate(tpl.value)"
+            >
+              <svg width="24" height="30" viewBox="0 0 24 30" fill="none" stroke="currentColor" stroke-width="1.6" class="shrink-0 opacity-90" aria-hidden="true">
+                <rect x="1" y="1" width="22" height="28" rx="1.5" />
+                <template v-if="tpl.value === 'top1-bottom2'">
+                  <line x1="1" y1="15" x2="23" y2="15" />
+                  <line x1="12" y1="15" x2="12" y2="29" />
+                </template>
+                <template v-else-if="tpl.value === 'top1-bottom1'">
+                  <line x1="1" y1="15" x2="23" y2="15" />
+                </template>
+                <template v-else-if="tpl.value === 'grid-2x2'">
+                  <line x1="1" y1="15" x2="23" y2="15" />
+                  <line x1="12" y1="1" x2="12" y2="29" />
+                </template>
+                <template v-else>
+                  <line x1="12" y1="1" x2="12" y2="29" />
+                  <line x1="12" y1="15" x2="23" y2="15" />
+                </template>
+              </svg>
+              <span class="min-w-0 leading-tight">
+                <span class="block text-xs font-semibold">{{ tpl.label }}</span>
+                <small class="block text-[10px] opacity-80">{{ tpl.hint }}</small>
+              </span>
+            </button>
+          </div>
+          <label class="mt-2 flex items-center gap-2 text-xs text-[#c8bbff]">
+            <input type="checkbox" :checked="splitAutoRotate" @change="setSplitAutoRotate(($event.target as HTMLInputElement).checked)" />
+            自动旋转 90° 适配格子（面积更大）
+          </label>
+        </template>
         <template v-if="mode === 'smart'">
           <h3 class="mb-1 mt-2 text-xs font-medium text-[#a9bbe1]">排列方式</h3>
           <div class="grid grid-cols-3 gap-1" role="group" aria-label="排列方式">

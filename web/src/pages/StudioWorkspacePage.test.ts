@@ -1765,4 +1765,45 @@ describe('workspace editing preserves the selected layout mode', () => {
       app.unmount()
     }
   })
+
+  it('auto-arranges A5 portrait into top1-bottom2 when selecting split mode and switching templates', async () => {
+    const app = renderer.createApp({ ...Workspace, render: () => null })
+    app.provide(ssrContextKey, {})
+    const vm = app.mount({})
+    const state = (vm.$ as unknown as { setupState: Record<string, any> }).setupState
+    try {
+      state.useContours = false
+      state.setPaperPreset('A5')
+      state.assets = [{
+        id: 'p1', name: 'p1.png', url: '', image: { naturalWidth: 686, naturalHeight: 1000 },
+        width: 686, height: 1000, widthMm: 34.3, heightMm: 50,
+        quantity: 1, selected: true, ratioLocked: true, rotationDeg: 0,
+      }]
+      // Selecting split mode triggers automatic layout immediately without clicking 排版
+      state.selectMode('split')
+      await nextTick()
+      expect(state.orientation).toBe('portrait')
+      expect(state.layoutPending).toBe(false)
+      expect(state.placements).toHaveLength(3)
+      expect(state.placements[0].rotationDeg).toBe(90)
+      expect(state.placements[1].rotationDeg).toBeUndefined()
+      expect(state.paperMarginError).toBe('')
+      expect(state.patternSpacingError).toBe('')
+
+      // Switching split template immediately updates layout
+      state.selectSplitTemplate('grid-2x2')
+      await nextTick()
+      expect(state.placements).toHaveLength(4)
+      expect(state.layoutPending).toBe(false)
+
+      // Toggling auto-rotate immediately updates layout
+      state.selectSplitTemplate('top1-bottom2')
+      state.setSplitAutoRotate(false)
+      await nextTick()
+      expect(state.placements[0].rotationDeg).toBeUndefined()
+    } finally {
+      state.assets = []
+      app.unmount()
+    }
+  })
 })

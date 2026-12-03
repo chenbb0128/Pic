@@ -4,10 +4,13 @@ import { DEFAULT_PAPER_MARGIN_MM } from './paperBounds'
 import type { ContourMask } from './contourMask'
 import { packStackedBands } from './bandPacking'
 import { arrangeNeatItems } from './neatPacking'
+import { arrangeSplitItems, DEFAULT_SPLIT_TEMPLATE, SPLIT_TEMPLATES, type SplitTemplate } from './splitPacking'
+
+export { DEFAULT_SPLIT_TEMPLATE, SPLIT_TEMPLATES, type SplitTemplate }
 
 export type PaperPreset = ImageSizePreset['value'] | 'custom'
 export type Orientation = 'landscape' | 'portrait'
-export type LayoutMode = 'balanced' | 'compact' | 'custom' | 'smart' | 'neat'
+export type LayoutMode = 'balanced' | 'compact' | 'custom' | 'smart' | 'neat' | 'split'
 export type SmartGrouping = 'free' | 'rows' | 'columns'
 
 export interface PaperSize { widthMm: number; heightMm: number; marginMm?: number }
@@ -15,6 +18,9 @@ export interface LayoutItem {
   id: string
   widthMm: number
   heightMm: number
+  sourceWidthMm?: number
+  sourceHeightMm?: number
+  rotationDeg?: number
   quantity: number
   selected: boolean
   important?: boolean
@@ -30,6 +36,7 @@ export interface Placement {
   yMm: number
   widthMm: number
   heightMm: number
+  rotationDeg?: number
 }
 export interface ArrangeOptions {
   paper: PaperSize
@@ -39,6 +46,8 @@ export interface ArrangeOptions {
   autoGap?: boolean
   mode: LayoutMode
   grouping?: SmartGrouping
+  splitTemplate?: SplitTemplate
+  splitAutoRotate?: boolean
   items: LayoutItem[]
   reserved?: Placement[]
 }
@@ -75,6 +84,17 @@ export function arrangeItems(options: ArrangeOptions): ArrangeResult {
   const gapYmm = options.autoGap ? 5 : Math.max(0, options.gapYmm ?? options.gapMm ?? 0)
   if (mode === 'smart') return arrangeSmartItems(paper, options.items, gapXmm, gapYmm, options.reserved, options.grouping)
   if (mode === 'neat') return arrangeNeatItems(paper, options.items, gapXmm, gapYmm, options.reserved)
+  if (mode === 'split') {
+    return arrangeSplitItems(
+      paper,
+      options.items,
+      gapXmm,
+      gapYmm,
+      options.splitTemplate ?? DEFAULT_SPLIT_TEMPLATE,
+      options.splitAutoRotate ?? true,
+      options.reserved,
+    )
+  }
   const requested = mode === 'custom' ? options.items.reduce((sum, item) => sum + (item.selected && Number.isFinite(item.quantity)
     ? Math.min(500, Math.max(0, Math.floor(item.quantity))) : 0), 0) : 0
   const right = paper.widthMm - marginMm
