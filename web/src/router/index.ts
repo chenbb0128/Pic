@@ -12,6 +12,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
       { path: '/tools/resize', component: () => import('../pages/ImageSizeConverterPage.vue') },
       { path: '/tools/renumber', name: 'renumber', component: () => import('../pages/NumberingEditorPage.vue') },
       { path: '/tools/heart-star', name: 'heart-star', component: () => import('../pages/HeartStarPage.vue') },
+      { path: '/tools/face-pack', name: 'face-pack', component: () => import('../pages/FacePackPage.vue') },
       { path: '/pricing', name: 'pricing', component: () => import('../pages/PricingPage.vue') },
       { path: '/help', component: () => import('../pages/HelpPage.vue') },
     ],
