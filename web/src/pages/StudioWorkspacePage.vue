@@ -1238,10 +1238,13 @@ function resetLayout(): void {
   layoutPending.value = false
   clearCanvasSelection()
   const splitLabel = splitTemplateOptions.find((item) => item.value === splitTemplate.value)?.label ?? '上 1 下 2'
+  const hasActiveSplitAsset = assets.value.some((asset) => asset.selected && !asset.lockedGroupId)
   status.value = mode.value === 'smart'
     ? '已按当前排列方式重新智能排版；列表靠前的图片优先，锁组保留原有位置。'
     : mode.value === 'split'
-      ? `已按「分格拼版 · ${splitLabel}」自动排版（共 ${result.placements.length} 格）；可在画布上继续拖动或缩放单张。`
+      ? result.placements.length === 0 && hasActiveSplitAsset
+        ? `当前纸张可用空间不足以放下「${splitLabel}」，请更换更大纸张、切换竖排或减小纸张边距。`
+        : `已按「分格拼版 · ${splitLabel}」自动排版（共 ${result.placements.length} 格）；可在画布上继续拖动或缩放单张。`
       : '已重新自动排版；锁组保留原有位置。'
 }
 
@@ -1481,7 +1484,7 @@ function onSheetCountChange(kind: 'total' | 'index', event: Event): void {
         <p v-if="mode === 'smart'" class="mt-2 text-[11px] leading-5 text-[#a9bbe1]">按图片列表从上到下优先满足数量，再按所选方式填充剩余空间；保持尺寸和角度。{{ autoGap ? '自动间距为 5mm。' : '使用当前横纵间距。' }}</p>
         <p v-if="mode === 'neat'" class="mt-2 text-[11px] leading-5 text-[#a9bbe1]">整齐优先：按尺寸分块对齐，相近宽度的小图可在大图旁纵向叠放。不缩图、不自动旋转，不穿插透明空隙；列表靠前的数量优先，放不下可新建画板排剩余。{{ autoGap ? '自动使用固定 5mm 间距，不拉伸填满。' : '保持当前横纵间距。' }}无锁组时整体居中；有锁组时保留原位并避让。可能比智能填充少排。</p>
         <template v-if="mode === 'split'">
-          <p class="mt-2 text-[11px] leading-5 text-[#a9bbe1]">按固定分格自动将图片等比放满每格：1 张图自动填满全部格子（如上 1 大 + 下 2 小），多张图按列表顺序依次填入；切换纸张或分格后立即自动排版。</p>
+          <p class="mt-2 text-[11px] leading-5 text-[#a9bbe1]">按固定分格或贴纸规格自动排布：1 张图自动填满全部格子，多张图按列表顺序依次填入；3×3 / 1.5×1.5 / 1×1cm 规格严格按厘米尺寸居中排布（开启自动间距可均匀铺满可用区域）。</p>
           <h3 class="mb-1 mt-2 text-xs font-medium text-[#a9bbe1]">分格样式</h3>
           <div class="grid grid-cols-2 gap-1.5" role="group" aria-label="分格样式">
             <button
@@ -1493,7 +1496,7 @@ function onSheetCountChange(kind: 'total' | 'index', event: Event): void {
               :aria-pressed="splitTemplate === tpl.value"
               @click="selectSplitTemplate(tpl.value)"
             >
-              <svg width="24" height="30" viewBox="0 0 24 30" fill="none" stroke="currentColor" stroke-width="1.6" class="shrink-0 opacity-90" aria-hidden="true">
+              <svg width="24" height="30" viewBox="0 0 24 30" fill="none" stroke="currentColor" stroke-width="1.4" class="shrink-0 opacity-90" aria-hidden="true">
                 <rect x="1" y="1" width="22" height="28" rx="1.5" />
                 <template v-if="tpl.value === 'top1-bottom2'">
                   <line x1="1" y1="15" x2="23" y2="15" />
@@ -1506,9 +1509,33 @@ function onSheetCountChange(kind: 'total' | 'index', event: Event): void {
                   <line x1="1" y1="15" x2="23" y2="15" />
                   <line x1="12" y1="1" x2="12" y2="29" />
                 </template>
-                <template v-else>
+                <template v-else-if="tpl.value === 'left1-right2'">
                   <line x1="12" y1="1" x2="12" y2="29" />
                   <line x1="12" y1="15" x2="23" y2="15" />
+                </template>
+                <template v-else-if="tpl.value === 'sticker-large-8'">
+                  <circle cx="7.5" cy="5.5" r="2.7" /><circle cx="16.5" cy="5.5" r="2.7" />
+                  <circle cx="7.5" cy="11.8" r="2.7" /><circle cx="16.5" cy="11.8" r="2.7" />
+                  <circle cx="7.5" cy="18.2" r="2.7" /><circle cx="16.5" cy="18.2" r="2.7" />
+                  <circle cx="7.5" cy="24.5" r="2.7" /><circle cx="16.5" cy="24.5" r="2.7" />
+                </template>
+                <template v-else-if="tpl.value === 'sticker-small-18'">
+                  <circle v-for="r in 6" :key="`s1-${r}`" cx="6" :cy="4.5 + (r - 1) * 4.2" r="1.4" />
+                  <circle v-for="r in 6" :key="`s2-${r}`" cx="12" :cy="4.5 + (r - 1) * 4.2" r="1.4" />
+                  <circle v-for="r in 6" :key="`s3-${r}`" cx="18" :cy="4.5 + (r - 1) * 4.2" r="1.4" />
+                </template>
+                <template v-else-if="tpl.value === 'sticker-mini-32'">
+                  <circle v-for="r in 8" :key="`m1-${r}`" cx="5.2" :cy="4 + (r - 1) * 3.15" r="0.95" />
+                  <circle v-for="r in 8" :key="`m2-${r}`" cx="9.7" :cy="4 + (r - 1) * 3.15" r="0.95" />
+                  <circle v-for="r in 8" :key="`m3-${r}`" cx="14.3" :cy="4 + (r - 1) * 3.15" r="0.95" />
+                  <circle v-for="r in 8" :key="`m4-${r}`" cx="18.8" :cy="4 + (r - 1) * 3.15" r="0.95" />
+                </template>
+                <template v-else>
+                  <circle cx="7.5" cy="5.8" r="2.7" /><circle cx="16.5" cy="5.8" r="2.7" />
+                  <circle cx="7.5" cy="12.2" r="2.7" /><circle cx="16.5" cy="12.2" r="2.7" />
+                  <circle cx="6.2" cy="17.8" r="1.5" /><circle cx="12" cy="17.8" r="1.5" /><circle cx="17.8" cy="17.8" r="1.5" />
+                  <circle cx="6.2" cy="21.8" r="1.5" /><circle cx="12" cy="21.8" r="1.5" /><circle cx="17.8" cy="21.8" r="1.5" />
+                  <circle cx="5.7" cy="25.6" r="1.05" /><circle cx="9.9" cy="25.6" r="1.05" /><circle cx="14.1" cy="25.6" r="1.05" /><circle cx="18.3" cy="25.6" r="1.05" />
                 </template>
               </svg>
               <span class="min-w-0 leading-tight">
@@ -1541,7 +1568,7 @@ function onSheetCountChange(kind: 'total' | 'index', event: Event): void {
         <div class="studio-gap-grid">
           <label class="studio-gap-row"><span>↔</span><input :value="gapXmm" type="range" :min="MIN_PATTERN_GAP_MM" max="30" step="1" class="min-w-0 flex-1 accent-[#a78bfa]" aria-label="横向间距" :disabled="autoGap" @input="onGapChange('x', $event)" /><input :value="gapXmm" type="number" :min="MIN_PATTERN_GAP_MM" max="30" step="1" inputmode="numeric" class="studio-input studio-gap-value" aria-label="横向间距毫米" :disabled="autoGap" @change="onGapChange('x', $event)" /><span>mm</span></label>
           <label class="studio-gap-row"><span>↕</span><input :value="gapYmm" type="range" :min="MIN_PATTERN_GAP_MM" max="30" step="1" class="min-w-0 flex-1 accent-[#a78bfa]" aria-label="纵向间距" :disabled="autoGap" @input="onGapChange('y', $event)" /><input :value="gapYmm" type="number" :min="MIN_PATTERN_GAP_MM" max="30" step="1" inputmode="numeric" class="studio-input studio-gap-value" aria-label="纵向间距毫米" :disabled="autoGap" @change="onGapChange('y', $event)" /><span>mm</span></label>
-          <label class="studio-auto-gap"><input v-model="autoGap" type="checkbox" />自动</label>
+          <label class="studio-auto-gap"><input v-model="autoGap" type="checkbox" @change="autoLayoutIfSplit()" />自动</label>
         </div>
       </details>
       <details open class="studio-settings-section border-b border-[#31415f] px-4 py-2">

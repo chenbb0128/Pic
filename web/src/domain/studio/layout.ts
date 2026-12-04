@@ -93,6 +93,7 @@ export function arrangeItems(options: ArrangeOptions): ArrangeResult {
       options.splitTemplate ?? DEFAULT_SPLIT_TEMPLATE,
       options.splitAutoRotate ?? true,
       options.reserved,
+      Boolean(options.autoGap),
     )
   }
   const requested = mode === 'custom' ? options.items.reduce((sum, item) => sum + (item.selected && Number.isFinite(item.quantity)

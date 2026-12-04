@@ -96,4 +96,105 @@ describe('split-grid packing (分格拼版)', () => {
     const leftRight = arrangeSplitItems({ widthMm: 210, heightMm: 144, marginMm: 4 }, items, 4, 4, 'left1-right2', true)
     expect(leftRight.placements.map((p) => p.itemId)).toEqual(['img1', 'img2', 'img3'])
   })
+
+  it('lays out fixed-size sticker-large-8 (2×4 of 30×30mm) centered with gap and evenly spread with autoGap', () => {
+    const cells = splitTemplateCells(a5Portrait, 'sticker-large-8', 4, 4, false)
+    expect(cells).toHaveLength(8)
+    for (const cell of cells) {
+      expect(cell.widthMm).toBeCloseTo(30, 5)
+      expect(cell.heightMm).toBeCloseTo(30, 5)
+    }
+    // Block is 64×132mm centered in 144×210mm => startX = 40, startY = 39
+    expect(cells[0]!.xMm).toBeCloseTo(40, 5)
+    expect(cells[0]!.yMm).toBeCloseTo(39, 5)
+    expect(cells[1]!.xMm).toBeCloseTo(74, 5)
+    expect(cells[7]!.yMm).toBeCloseTo(141, 5)
+
+    // With autoGap=true, spreads from margin to margin (4..140, 4..206)
+    const spread = splitTemplateCells(a5Portrait, 'sticker-large-8', 4, 4, true)
+    expect(spread).toHaveLength(8)
+    expect(spread[0]!.xMm).toBeCloseTo(4, 5)
+    expect(spread[1]!.xMm + spread[1]!.widthMm).toBeCloseTo(140, 5)
+    expect(spread[0]!.yMm).toBeCloseTo(4, 5)
+    expect(spread[7]!.yMm + spread[7]!.heightMm).toBeCloseTo(206, 5)
+  })
+
+  it('lays out fixed-size sticker-small-18 (3×6 of 15×15mm) and sticker-mini-32 (4×8 of 10×10mm)', () => {
+    const small = splitTemplateCells(a5Portrait, 'sticker-small-18', 2, 2, false)
+    expect(small).toHaveLength(18)
+    expect(small.every((c) => Math.abs(c.widthMm - 15) < 1e-6 && Math.abs(c.heightMm - 15) < 1e-6)).toBe(true)
+
+    const mini = splitTemplateCells(a5Portrait, 'sticker-mini-32', 2, 2, false)
+    expect(mini).toHaveLength(32)
+    expect(mini.every((c) => Math.abs(c.widthMm - 10) < 1e-6 && Math.abs(c.heightMm - 10) < 1e-6)).toBe(true)
+  })
+
+  it('lays out sticker-mixed-14 (4×30mm + 6×15mm + 4×10mm) with flush left/right alignment across all rows', () => {
+    const cells = splitTemplateCells(a5Portrait, 'sticker-mixed-14', 2, 2, false)
+    expect(cells).toHaveLength(14)
+
+    const sizes = cells.map((c) => c.widthMm)
+    expect(sizes.slice(0, 4)).toEqual([30, 30, 30, 30])
+    expect(sizes.slice(4, 10)).toEqual([15, 15, 15, 15, 15, 15])
+    expect(sizes.slice(10, 14)).toEqual([10, 10, 10, 10])
+
+    // Left edges of row 0 (30mm), row 2 (15mm), row 4 (10mm) align flush
+    const leftLarge = cells[0]!.xMm
+    const leftSmall = cells[4]!.xMm
+    const leftMini = cells[10]!.xMm
+    expect(leftSmall).toBeCloseTo(leftLarge, 5)
+    expect(leftMini).toBeCloseTo(leftLarge, 5)
+
+    // Right edges of row 0 (30mm), row 2 (15mm), row 4 (10mm) align flush
+    const rightLarge = cells[1]!.xMm + cells[1]!.widthMm
+    const rightSmall = cells[6]!.xMm + cells[6]!.widthMm
+    const rightMini = cells[13]!.xMm + cells[13]!.widthMm
+    expect(rightSmall).toBeCloseTo(rightLarge, 5)
+    expect(rightMini).toBeCloseTo(rightLarge, 5)
+  })
+
+  it('returns empty cells when paper is physically too small for fixed-size stickers and clamps excessive gap', () => {
+    const a7Portrait = { widthMm: 75, heightMm: 105, marginMm: 4 }
+    // 4 rows × 30mm = 120mm > 97mm inner height
+    expect(splitTemplateCells(a7Portrait, 'sticker-large-8', 2, 2, false)).toEqual([])
+
+    // A6 portrait (105×144mm, margin 4 => inner 97×136mm) fits 120mm even if user gap is 10mm (clamped to 5.33mm)
+    const a6Portrait = { widthMm: 105, heightMm: 144, marginMm: 4 }
+    const cells = splitTemplateCells(a6Portrait, 'sticker-large-8', 4, 10, false)
+    expect(cells).toHaveLength(8)
+    expect(cells[0]!.yMm).toBeGreaterThanOrEqual(3.999)
+    expect(cells[7]!.yMm + cells[7]!.heightMm).toBeLessThanOrEqual(140.001)
+  })
+
+  it('fits non-square images proportionally inside fixed square sticker cells without rotating', () => {
+    const result = arrangeItems({
+      paper: a5Portrait,
+      gapXmm: 2,
+      gapYmm: 2,
+      mode: 'split',
+      splitTemplate: 'sticker-mixed-14',
+      splitAutoRotate: true,
+      items: [
+        {
+          id: 'photo',
+          widthMm: 40,
+          heightMm: 20,
+          sourceWidthMm: 40,
+          sourceHeightMm: 20,
+          rotationDeg: 0,
+          quantity: 1,
+          selected: true,
+        },
+      ],
+    })
+    expect(result.placements).toHaveLength(14)
+    expect(result.placements.every((p) => p.rotationDeg === undefined)).toBe(true)
+    // Large cell 30×30 -> 30×15; small cell 15×15 -> 15×7.5; mini cell 10×10 -> 10×5
+    expect(result.placements[0]!.widthMm).toBeCloseTo(30, 5)
+    expect(result.placements[0]!.heightMm).toBeCloseTo(15, 5)
+    expect(result.placements[4]!.widthMm).toBeCloseTo(15, 5)
+    expect(result.placements[4]!.heightMm).toBeCloseTo(7.5, 5)
+    expect(result.placements[10]!.widthMm).toBeCloseTo(10, 5)
+    expect(result.placements[10]!.heightMm).toBeCloseTo(5, 5)
+  })
 })
