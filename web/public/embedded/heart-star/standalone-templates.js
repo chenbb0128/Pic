@@ -14,6 +14,7 @@
         slots: def.slots.map(s => ({ ...s, photoArea: { ...s.photoArea } })),
         placements: def.placements.map(p => ({ ...p })),
         motifSlots: [],
+        windowSlots: def.name === '圣诞贴贴.png' || def.name === '黄色星星模板.png',
         clipFittedPhotos: def.name !== '黄色星星模板.png',
       };
       if (select && ![...select.options].some(opt => opt.value === def.name)) {

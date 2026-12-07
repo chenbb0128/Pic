@@ -7,6 +7,7 @@
   const photoAreaCache = new WeakMap();
   const visiblePhotoCache = new WeakMap();
   const fittedPhotoCache = new WeakMap();
+  const componentCache = new WeakMap();
   const photoOnly = state => ['transparent', 'outline'].includes(state?.background?.type);
   const wholePhoto = state => photoOnly(state) && !state.background.keepLetters;
   function has(state) {
@@ -283,7 +284,207 @@
     return cached.areas;
   }
 
+  function analyzePortrait(pixels, width, left, top, right, bottom) {
+    const bw = right - left + 1, bh = bottom - top + 1;
+    const rowW = new Float64Array(bh), rowCx = new Float64Array(bh);
+    let area = 0, maxRowW = 0;
+    for (let ry = 0; ry < bh; ry++) {
+      const y = top + ry;
+      let cnt = 0, sx = 0;
+      for (let x = left; x <= right; x++) {
+        const a = pixels[(y * width + x) * 4 + 3] / 255;
+        if (a > .08) { cnt += a; sx += (x + .5) * a; }
+      }
+      rowW[ry] = cnt;
+      rowCx[ry] = cnt > 0 ? sx / cnt : left + bw / 2;
+      if (cnt > maxRowW) maxRowW = cnt;
+      area += cnt;
+    }
+    if (!area || !maxRowW) return null;
+    const sampleBot = Math.max(0, bh - 1 - Math.round(bh * .015));
+    let botSpan = 0;
+    for (let ry = sampleBot; ry < bh; ry++) if (rowW[ry] > botSpan) botSpan = rowW[ry];
+    const botRatio = botSpan / bw;
+    const topRatio = Math.max(rowW[0], rowW[Math.min(bh - 1, Math.round(bh * .015))]) / bw;
+    const fillRatio = area / (bw * bh);
+    const fullRect = botRatio > .85 && topRatio > .85 && fillRatio > .92;
+    const bottomBleed = !fullRect && botRatio >= .42;
+
+    // Ignore narrow head-top props (apples, pointed hat tips, ears) when locating the core head top.
+    let headStartRy = 0;
+    while (headStartRy < bh * .40 && rowW[headStartRy] < maxRowW * .45) headStartRy++;
+    const topOrnamentH = headStartRy > bh * .10 ? headStartRy : 0;
+
+    const headEndRy = Math.min(bh, Math.round(headStartRy + (bh - headStartRy) * (bottomBleed ? .58 : .85)));
+    let headWeight = 0, headSumX = 0;
+    const headWidths = [];
+    for (let ry = headStartRy; ry < headEndRy; ry++) {
+      const weight = rowW[ry] * rowW[ry];
+      headWeight += weight;
+      headSumX += rowCx[ry] * weight;
+      if (rowW[ry] > 0) headWidths.push(rowW[ry]);
+    }
+    headWidths.sort((a, b) => a - b);
+    const headCoreW = headWidths.length ? headWidths[Math.floor(headWidths.length * .80)] : bw;
+    const headCx = headWeight > 0 ? headSumX / headWeight : left + bw / 2;
+    const opticalCx = bottomBleed
+      ? (headCx * .65 + (left + bw / 2) * .35)
+      : (headCx * .82 + (left + bw / 2) * .18);
+    const coreTop = top + topOrnamentH * .62;
+    const coreH = (bottom + 1) - coreTop;
+    const coreW = bw * .62 + headCoreW * .38;
+    return {
+      bottomBleed, fullRect, fillRatio, topOrnamentH,
+      opticalCx, opticalCy: coreTop + coreH * .50,
+      coreTop, coreH, coreW,
+    };
+  }
+
+  function componentSilhouette(cfg, source, states, index) {
+    let entry = componentCache.get(source);
+    if (!entry || entry.w !== cfg.w || entry.h !== cfg.h) {
+      const surface = document.createElement('canvas');
+      surface.width = cfg.w; surface.height = cfg.h;
+      const paint = surface.getContext('2d', { willReadFrequently: true });
+      if (!paint || typeof paint.putImageData !== 'function') return null;
+      paint.drawImage(source, 0, 0, cfg.w, cfg.h);
+      const solidMask = outerMask(paint.getImageData(0, 0, cfg.w, cfg.h).data, cfg.w, cfg.h);
+      entry = { w: cfg.w, h: cfg.h, solidMask, slots: new Map() };
+      componentCache.set(source, entry);
+    }
+    const slot = cfg.slots[index] || {};
+    const motifFrame = states[index]?.motif?.frame;
+    const key = motifFrame
+      ? `${index}:m:${motifFrame.x},${motifFrame.y},${motifFrame.w},${motifFrame.h}`
+      : `${index}:${slot.x},${slot.y},${slot.w},${slot.h}`;
+    if (entry.slots.has(key)) return entry.slots.get(key);
+
+    const whole = regions(cfg, source, states, true)[index];
+    if (!whole?.w || !whole?.h) return null;
+    const left = Math.max(0, Math.floor(whole.x - whole.w / 2)), top = Math.max(0, Math.floor(whole.y - whole.h / 2));
+    const right = Math.min(cfg.w, Math.ceil(whole.x + whole.w / 2)), bottom = Math.min(cfg.h, Math.ceil(whole.y + whole.h / 2));
+    const boxW = right - left, boxH = bottom - top;
+    if (boxW <= 0 || boxH <= 0) return null;
+
+    const seedCenter = motifFrame || slot.photoArea || slot || whole;
+    const solid = entry.solidMask;
+    let seed = -1, bestDist = Infinity;
+    for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) {
+      if (!solid[(y * cfg.w + x) * 4 + 3]) continue;
+      const d = (x + .5 - seedCenter.x) ** 2 + (y + .5 - seedCenter.y) ** 2;
+      if (d < bestDist) { bestDist = d; seed = y * cfg.w + x; }
+    }
+    if (seed < 0) return null;
+
+    const visited = new Uint8Array(boxW * boxH), q = new Uint32Array(boxW * boxH);
+    let head = 0, tail = 0, minX = right, minY = bottom, maxX = left, maxY = top;
+    const push = (x, y) => {
+      if (x < left || x >= right || y < top || y >= bottom) return;
+      const li = (y - top) * boxW + (x - left);
+      if (visited[li] || !solid[(y * cfg.w + x) * 4 + 3]) return;
+      visited[li] = 1; q[tail++] = y * cfg.w + x;
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+    };
+    push(seed % cfg.w, Math.floor(seed / cfg.w));
+    while (head < tail) {
+      const cur = q[head++], cx = cur % cfg.w, cy = Math.floor(cur / cfg.w);
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) push(cx + dx, cy + dy);
+    }
+
+    const compW = maxX - minX + 1, compH = maxY - minY + 1;
+    const compCanvas = document.createElement('canvas');
+    compCanvas.width = compW; compCanvas.height = compH;
+    const compPaint = compCanvas.getContext('2d');
+    const imgData = compPaint.createImageData(compW, compH);
+    for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) {
+      if (!visited[(y - top) * boxW + (x - left)]) continue;
+      const di = ((y - minY) * compW + (x - minX)) * 4;
+      imgData.data[di] = 255; imgData.data[di + 1] = 255; imgData.data[di + 2] = 255;
+      imgData.data[di + 3] = solid[(y * cfg.w + x) * 4 + 3];
+    }
+    compPaint.putImageData(imgData, 0, 0);
+    const result = { x: minX, y: minY, w: compW, h: compH, canvas: compCanvas };
+    entry.slots.set(key, result);
+    return result;
+  }
+
+  function smartPortraitLayout(cfg, source, states, index, image, bounds) {
+    const m = bounds?.smart;
+    if (!m || !source) return null;
+    const slot = cfg.slots[index] || {};
+    const shape = states[index]?.motif?.type || cfg.photoTypes?.[index] || slot.type;
+    // Decorative window templates (strawberry, christmas trees/stockings, hollow rings) keep their window frame
+    // while still benefiting from optical head centering.
+    if (shape === 'rect' || cfg.windowSlots) return null;
+    const comp = componentSilhouette(cfg, source, states, index);
+    if (!comp) return null;
+
+    const reg = comp;
+    const rCx = reg.x + reg.w / 2, rCy = reg.y + reg.h / 2, rBot = reg.y + reg.h;
+    const isHeart = shape === 'heart' || heartOnly(slot, states[index]);
+    const isStar = shape === 'star' && !isHeart;
+    const densityFactor = m.bottomBleed ? 1 : (m.fillRatio > .70 ? .90 : 1);
+
+    let baseRatio, baseDrawX, baseDrawY, anchorBotY = rBot + 1, clipMode = 'none';
+    if (m.bottomBleed) {
+      if (isStar) {
+        anchorBotY = reg.y + reg.h * .79;
+        baseRatio = Math.min((reg.w * .60) / m.coreW, (reg.h * .62) / m.coreH);
+        baseDrawX = rCx - m.opticalCx * baseRatio;
+        baseDrawY = anchorBotY - (bounds.y + bounds.h) * baseRatio;
+        clipMode = 'star-medallion';
+      } else if (isHeart) {
+        baseRatio = Math.min((reg.w * .80) / m.coreW, (reg.h * .81) / m.coreH);
+        baseDrawX = rCx - m.opticalCx * baseRatio;
+        baseDrawY = anchorBotY - (bounds.y + bounds.h) * baseRatio;
+        clipMode = 'lower-silhouette';
+      } else {
+        baseRatio = Math.min((reg.w * .86) / m.coreW, (reg.h * .86) / m.coreH);
+        baseDrawX = rCx - m.opticalCx * baseRatio;
+        baseDrawY = anchorBotY - (bounds.y + bounds.h) * baseRatio;
+        clipMode = 'lower-silhouette';
+      }
+    } else if (m.fullRect) {
+      baseRatio = Math.max((reg.w * .90) / bounds.w, (reg.h * .90) / bounds.h);
+      baseDrawX = rCx - (bounds.x + bounds.w / 2) * baseRatio;
+      baseDrawY = rCy - (bounds.y + bounds.h / 2) * baseRatio;
+      clipMode = 'full-silhouette';
+    } else {
+      let boxW, boxH, targetCy;
+      if (isStar) {
+        boxW = reg.w * .61 * densityFactor; boxH = reg.h * .63 * densityFactor; targetCy = reg.y + reg.h * .54;
+      } else if (isHeart) {
+        boxW = reg.w * .71 * densityFactor; boxH = reg.h * .71 * densityFactor; targetCy = reg.y + reg.h * .47;
+      } else {
+        boxW = reg.w * .78 * densityFactor; boxH = reg.h * .78 * densityFactor; targetCy = rCy;
+      }
+      baseRatio = Math.min(boxW / m.coreW, boxH / m.coreH, (reg.w * .94) / bounds.w, (reg.h * .95) / bounds.h);
+      baseDrawX = rCx - m.opticalCx * baseRatio;
+      baseDrawY = targetCy - m.opticalCy * baseRatio;
+      clipMode = 'none';
+    }
+
+    const visLeft = baseDrawX + bounds.x * baseRatio;
+    const visTop = baseDrawY + bounds.y * baseRatio;
+    const visRight = visLeft + bounds.w * baseRatio;
+    const visBot = m.bottomBleed ? Math.min(visTop + bounds.h * baseRatio, anchorBotY) : visTop + bounds.h * baseRatio;
+    const frame = {
+      x: (visLeft + visRight) / 2,
+      y: (visTop + visBot) / 2,
+      w: Math.max(1, visRight - visLeft) / .62,
+      h: Math.max(1, visBot - visTop) / .62,
+    };
+
+    return { comp, isHeart, isStar, rCx, rCy, anchorBotY, baseRatio, baseDrawX, baseDrawY, clipMode, frame };
+  }
+
   function photoFrame(cfg, source, states, index, image) {
+    if (image && source) {
+      const bounds = visiblePhotoBounds(image);
+      const smart = bounds?.smart ? smartPortraitLayout(cfg, source, states, index, image, bounds) : null;
+      if (smart) return smart.frame;
+    }
     const explicit = !states[index]?.motif && cfg.slots[index].photoArea;
     if (explicit) return { x: explicit.x, y: explicit.y, w: explicit.w / .62, h: explicit.h / .62 };
     let area = photoAreas(cfg, source, states)[index];
@@ -320,7 +521,15 @@
       for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) if (pixels[(y * width + x) * 4 + 3]) {
         left = Math.min(left, x); top = Math.min(top, y); right = Math.max(right, x); bottom = Math.max(bottom, y);
       }
-      bounds = right < 0 ? null : { x: left, y: top, w: right - left + 1, h: bottom - top + 1 };
+      if (right < 0) {
+        bounds = null;
+      } else {
+        const bw = right - left + 1, bh = bottom - top + 1;
+        const smart = (bw >= 48 && bh >= 48 && typeof paint.putImageData === 'function')
+          ? analyzePortrait(pixels, width, left, top, right, bottom)
+          : null;
+        bounds = smart ? { x: left, y: top, w: bw, h: bh, smart } : { x: left, y: top, w: bw, h: bh };
+      }
     } catch { /* Cross-origin images still fit using their complete dimensions. */ }
     visiblePhotoCache.set(image, bounds);
     return bounds;
@@ -336,7 +545,7 @@
     // Paint at the target's resolution, like drawPhoto, so 500/600 DPI exports stay sharp.
     const transform = ctx.getTransform(), density = Math.max(.1, Math.abs(transform.a), Math.abs(transform.d));
     const pixelW = Math.max(1, Math.ceil(boxWidth * density)), pixelH = Math.max(1, Math.ceil(boxHeight * density));
-    const key = [source, image, left, top, boxWidth, boxHeight, pixelW, pixelH, x, y, width, height];
+    const key = [source, image, left, top, boxWidth, boxHeight, pixelW, pixelH, x, y, width, height, 'raw'];
     let cached = fittedPhotoCache.get(states[index]);
     if (!cached || !key.every((value, i) => value === cached.key[i])) {
       const layer = cached?.layer || document.createElement('canvas');
@@ -347,7 +556,75 @@
       // Keep only the part over the artwork itself, so star tips, heart notches and gaps stay empty.
       paint.globalCompositeOperation = 'destination-in';
       paint.drawImage(source, left, top, boxWidth, boxHeight, 0, 0, boxWidth, boxHeight);
-      cached = { layer, key };
+      cached = { layer, maskLayer: cached?.maskLayer, key };
+      fittedPhotoCache.set(states[index], cached);
+    }
+    ctx.drawImage(cached.layer, left, top, boxWidth, boxHeight);
+  }
+
+  function drawSmartClippedPortrait(ctx, cfg, states, index, image, layout, drawX, drawY, drawW, drawH) {
+    const { comp, isHeart, rCx, clipMode } = layout;
+    const left = Math.max(0, Math.floor(Math.min(comp.x, drawX)));
+    const top = Math.max(0, Math.floor(Math.min(comp.y, drawY)));
+    const right = Math.min(cfg.w, Math.ceil(Math.max(comp.x + comp.w, drawX + drawW)));
+    const bottom = Math.min(cfg.h, Math.ceil(Math.max(comp.y + comp.h, drawY + drawH)));
+    const boxWidth = right - left, boxHeight = bottom - top;
+    if (boxWidth <= 0 || boxHeight <= 0) return;
+
+    const transform = ctx.getTransform?.() || { a: 1, d: 1 };
+    const density = Math.max(.1, Math.abs(transform.a), Math.abs(transform.d));
+    const pixelW = Math.max(1, Math.ceil(boxWidth * density)), pixelH = Math.max(1, Math.ceil(boxHeight * density));
+    const key = [comp.canvas, image, clipMode, left, top, boxWidth, boxHeight, pixelW, pixelH, drawX, drawY, drawW, drawH];
+    let cached = fittedPhotoCache.get(states[index]);
+    if (!cached || !key.every((value, i) => value === cached.key[i])) {
+      const layer = cached?.layer || document.createElement('canvas');
+      const maskLayer = cached?.maskLayer || document.createElement('canvas');
+      layer.width = pixelW; layer.height = pixelH;
+      maskLayer.width = pixelW; maskLayer.height = pixelH;
+
+      const maskPaint = maskLayer.getContext('2d');
+      maskPaint.scale(pixelW / boxWidth, pixelH / boxHeight);
+      if (clipMode === 'full-silhouette') {
+        maskPaint.drawImage(comp.canvas, comp.x - left, comp.y - top, comp.w, comp.h);
+      } else if (clipMode === 'lower-silhouette') {
+        maskPaint.drawImage(comp.canvas, comp.x - left, comp.y - top, comp.w, comp.h);
+        const splitY = comp.y + comp.h * (isHeart ? .36 : .44);
+        const localSplit = splitY - top;
+        if (localSplit > 0) {
+          maskPaint.fillStyle = '#fff';
+          maskPaint.fillRect(0, 0, boxWidth, localSplit);
+        }
+        const grad = maskPaint.createLinearGradient(0, Math.max(0, localSplit), 0, Math.max(0.1, localSplit + 6));
+        grad.addColorStop(0, 'rgba(255,255,255,1)');
+        grad.addColorStop(1, 'rgba(255,255,255,0)');
+        maskPaint.fillStyle = grad;
+        maskPaint.fillRect(0, Math.max(0, localSplit), boxWidth, 6);
+      } else if (clipMode === 'star-medallion') {
+        const medCy = comp.y + comp.h * .505;
+        const medR = Math.min(comp.w, comp.h) * .285;
+        const localMedCy = medCy - top;
+        maskPaint.fillStyle = '#fff';
+        maskPaint.beginPath();
+        maskPaint.arc(rCx - left, localMedCy, medR, 0, Math.PI);
+        maskPaint.closePath();
+        maskPaint.fill();
+        maskPaint.globalCompositeOperation = 'source-in';
+        maskPaint.drawImage(comp.canvas, comp.x - left, comp.y - top, comp.w, comp.h);
+        maskPaint.globalCompositeOperation = 'source-over';
+        if (localMedCy + 1 > 0) {
+          maskPaint.fillStyle = '#fff';
+          maskPaint.fillRect(0, 0, boxWidth, localMedCy + 1);
+        }
+      }
+
+      const paint = layer.getContext('2d');
+      paint.scale(pixelW / boxWidth, pixelH / boxHeight);
+      paint.drawImage(image, drawX - left, drawY - top, drawW, drawH);
+      paint.globalCompositeOperation = 'destination-in';
+      paint.setTransform(1, 0, 0, 1, 0, 0);
+      paint.drawImage(maskLayer, 0, 0);
+
+      cached = { layer, maskLayer, key };
       fittedPhotoCache.set(states[index], cached);
     }
     ctx.drawImage(cached.layer, left, top, boxWidth, boxHeight);
@@ -356,18 +633,61 @@
   function drawFittedPhoto(ctx, cfg, source, states, index, image) {
     const bounds = visiblePhotoBounds(image);
     if (!bounds) return;
-    const f = photoFrame(cfg, source, states, index, image), state = states[index], size = state.size ?? .62;
+    const state = states[index], size = state.size ?? .62;
+    const offX = (state.dx || 0) + (state.imageDx || 0), offY = (state.dy || 0) + (state.imageDy || 0);
+    const imgW = image.naturalWidth || image.width, imgH = image.naturalHeight || image.height;
+
+    const smart = bounds.smart ? smartPortraitLayout(cfg, source, states, index, image, bounds) : null;
+    if (smart) {
+      const m = bounds.smart;
+      const sizeFactor = (size / .62) * (state.imageScale ?? 1);
+      const ratio = smart.baseRatio * sizeFactor;
+      if (!(ratio > 0)) return;
+      let drawX, drawY;
+      if (m.bottomBleed) {
+        drawX = smart.rCx + offX - m.opticalCx * ratio;
+        drawY = smart.anchorBotY + offY - (bounds.y + bounds.h) * ratio;
+      } else if (m.fullRect) {
+        drawX = smart.rCx + offX - (bounds.x + bounds.w / 2) * ratio;
+        drawY = smart.rCy + offY - (bounds.y + bounds.h / 2) * ratio;
+      } else {
+        const targetCy = smart.baseDrawY + m.opticalCy * smart.baseRatio;
+        drawX = smart.rCx + offX - m.opticalCx * ratio;
+        drawY = targetCy + offY - m.opticalCy * ratio;
+      }
+      const drawW = imgW * ratio, drawH = imgH * ratio;
+      if (smart.clipMode === 'none') {
+        ctx.drawImage(image, drawX, drawY, drawW, drawH);
+      } else {
+        drawSmartClippedPortrait(ctx, cfg, states, index, image, smart, drawX, drawY, drawW, drawH);
+      }
+      return;
+    }
+
+    const f = photoFrame(cfg, source, states, index, image);
     if (!f.w || !f.h) return;
+    if (bounds.smart && !bounds.smart.fullRect) {
+      const m = bounds.smart;
+      const ratio = Math.min(f.w * size / m.coreW, f.h * size / m.coreH) * (state.imageScale ?? 1);
+      const x = f.x + offX, y = f.y + offY;
+      const drawX = x - m.opticalCx * ratio, drawY = y - m.opticalCy * ratio;
+      if (!cfg.clipFittedPhotos) {
+        ctx.drawImage(image, drawX, drawY, imgW * ratio, imgH * ratio);
+        return;
+      }
+      maskedPhoto(ctx, cfg, source, states, index, image, drawX, drawY, imgW * ratio, imgH * ratio);
+      return;
+    }
     const ratio = Math.min(f.w * size / bounds.w, f.h * size / bounds.h) * (state.imageScale ?? 1);
-    const x = f.x + (state.dx || 0) + (state.imageDx || 0), y = f.y + (state.dy || 0) + (state.imageDy || 0);
+    const x = f.x + offX, y = f.y + offY;
     // Draw the FULL image with its original alpha, never a cropped source rect.
     if (!cfg.clipFittedPhotos) {
       ctx.drawImage(image, x - (bounds.x + bounds.w / 2) * ratio, y - (bounds.y + bounds.h / 2) * ratio,
-        (image.naturalWidth || image.width) * ratio, (image.naturalHeight || image.height) * ratio);
+        imgW * ratio, imgH * ratio);
       return;
     }
     maskedPhoto(ctx, cfg, source, states, index, image, x - (bounds.x + bounds.w / 2) * ratio, y - (bounds.y + bounds.h / 2) * ratio,
-      (image.naturalWidth || image.width) * ratio, (image.naturalHeight || image.height) * ratio);
+      imgW * ratio, imgH * ratio);
   }
 
   // Cropped photos fill their frame, but still only over the artwork itself.
@@ -671,5 +991,5 @@
     return { update, dragging: () => !!drag };
   }
 
-  globalThis.HeartStarBackground = { has, photoOnly, apply, draw, drawPhoto, drawFittedPhoto, drawCoverPhoto, photoFrame, photoAreas, drawTemplate, measureRegions, measureBackgroundRegions, regions, frame, create, createDrag, outerMask };
+  globalThis.HeartStarBackground = { has, photoOnly, apply, draw, drawPhoto, drawFittedPhoto, drawCoverPhoto, photoFrame, photoAreas, drawTemplate, measureRegions, measureBackgroundRegions, regions, frame, create, createDrag, outerMask, analyzePortrait };
 })();
