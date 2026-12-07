@@ -6,7 +6,7 @@ import { DIRECT_CANVAS_MAX_PIXELS, exportSize } from '../domain/studio/exportSiz
 import { flattenGroups, lockGroup, mergeGroups, type LockedGroup } from '../domain/studio/groups'
 import { imageSizePresets } from '../domain/studio/imageSizeConversion'
 import { arrangeItems, customItemGap, DEFAULT_SPLIT_TEMPLATE, orientedPaperSize, paperSize, SPLIT_TEMPLATES, type LayoutMode, type Orientation, type PaperPreset, type PaperSize, type Placement, type SmartGrouping, type SplitTemplate } from '../domain/studio/layout'
-import { distributePlacements, resizePlacement, resizePlacementFromCorner, selectPlacementsInBox, type ResizeCorner } from '../domain/studio/placementAdjustments'
+import { distributePlacements, resizePlacement, resizePlacementFromCorner, selectPlacementsInBox, swapPlacements, type ResizeCorner } from '../domain/studio/placementAdjustments'
 import { clampPaperPosition, DEFAULT_PAPER_MARGIN_MM, outsidePaperMargin } from '../domain/studio/paperBounds'
 import { DEFAULT_PATTERN_GAP_MM, findSpacingConflict, MIN_PATTERN_GAP_MM, normalizePatternGap, type PlacementContour } from '../domain/studio/patternSpacing'
 import { XIAOHONGSHU_ORDER_TEXT, XIAOHONGSHU_ORDER_URL } from '../domain/order'
@@ -168,6 +168,7 @@ const sidebar = ref<HTMLElement | null>(null)
 let assetDragHandle: HTMLElement | null = null
 let assetScrollFrame: number | null = null
 const selectedPlacementIndex = ref<number | null>(null)
+const swapSourceIndex = ref<number | null>(null)
 const status = ref('添加图片并设置尺寸后，点击「排版」生成排版；后续修改不会自动重排。')
 const generated = ref<{ url: string; name: string; size: number; footer?: { boardIndex: number; text: string } } | null>(null)
 const orderCopied = ref(false)
@@ -853,12 +854,13 @@ function render(context: CanvasRenderingContext2D, width: number, height: number
     else context.drawImage(asset.image, -drawWidth / 2, -drawHeight / 2, drawWidth, drawHeight)
     context.restore()
     if (guides) {
-      const selected = selectedPlacementIndex.value === index || selectedPlacementIndices.value.includes(index) ||
+      const isSwapSource = swapSourceIndex.value === index
+      const selected = isSwapSource || selectedPlacementIndex.value === index || selectedPlacementIndices.value.includes(index) ||
         (selectedLocked.value && !!asset.lockedGroupId && asset.lockedGroupId === selectedAsset.value?.lockedGroupId)
       context.save()
-      context.strokeStyle = selected ? '#fbbf24' : 'rgba(99,102,241,.28)'
+      context.strokeStyle = isSwapSource ? '#a78bfa' : selected ? '#fbbf24' : 'rgba(99,102,241,.28)'
       context.lineWidth = selected ? 3 : 1
-      if (selected) context.setLineDash([8, 5])
+      if (selected && !isSwapSource) context.setLineDash([8, 5])
       context.strokeRect(x, y, w, h)
       context.restore()
     }
@@ -964,6 +966,12 @@ function onWorkspaceKeydown(event: KeyboardEvent): void {
     finishPlacementResize(false)
     return
   }
+  if (swapSourceIndex.value !== null) {
+    event.preventDefault()
+    swapSourceIndex.value = null
+    status.value = '已取消交换位置。'
+    return
+  }
   if (selectedPlacementIndex.value === null && !selectedPlacementIndices.value.length) return
   event.preventDefault()
   clearCanvasSelection()
@@ -983,7 +991,7 @@ watch([numberingEnabled, footerPrefix, footerText, sheetTotal, sheetIndex], () =
   if (!clearingDownloadedFooter) clearGenerated()
   void nextTick(renderPreview)
 }, { flush: 'sync' })
-watch([selectedPlacementIndex, selectedPlacementIndices, boxSelection, placementResize], () => { void nextTick(renderPreview) })
+watch([selectedPlacementIndex, selectedPlacementIndices, swapSourceIndex, boxSelection, placementResize], () => { void nextTick(renderPreview) })
 watch([watermarkEnabled, watermarkText, watermarkOpacity], () => {
   void nextTick(() => { renderPreview(); if (overviewOpen.value) overviewCanvases.forEach((_, index) => renderOverviewBoard(index)) })
 })
@@ -1020,6 +1028,7 @@ function clearCanvasSelection(): void {
   placementResize.value = null
   selectedPlacementIndex.value = null
   selectedPlacementIndices.value = []
+  swapSourceIndex.value = null
   if (pointerId !== undefined && captureTarget?.hasPointerCapture(pointerId)) captureTarget.releasePointerCapture(pointerId)
 }
 
@@ -1073,6 +1082,51 @@ function finishPlacementResize(commit: boolean): void {
 function setCanvasSelection(indices: number[]): void {
   selectedPlacementIndices.value = [...new Set(indices)].sort((a, b) => a - b)
   selectedPlacementIndex.value = selectedPlacementIndices.value.length === 1 ? selectedPlacementIndices.value[0]! : null
+  if (swapSourceIndex.value !== null && !selectedPlacementIndices.value.includes(swapSourceIndex.value)) {
+    swapSourceIndex.value = null
+  }
+}
+
+function performSwap(indices: number[]): boolean {
+  if (exporting.value || uploading.value) return false
+  try {
+    const { placements: result, resized } = swapPlacements(
+      placements.value,
+      indices,
+      paper.value,
+      lockedPlacements.value.length,
+      placedContours.value,
+    )
+    manualPlacements.value = result.slice(lockedPlacements.value.length)
+    swapSourceIndex.value = null
+    setCanvasSelection(indices)
+    status.value = resized
+      ? '已交换 2 张图片的位置，并按目标格尺寸自动适配。'
+      : '已交换 2 张图片的位置。'
+    return true
+  } catch (error) {
+    status.value = error instanceof Error ? error.message : '交换位置失败，请重新选择图片。'
+    return false
+  }
+}
+
+function swapSelected(): void {
+  if (exporting.value || uploading.value || canvasInteracting.value) return
+  if (selectedPlacementIndices.value.length === 2) {
+    performSwap(selectedPlacementIndices.value)
+    return
+  }
+  if (swapSourceIndex.value !== null) {
+    swapSourceIndex.value = null
+    status.value = '已取消交换位置。'
+    return
+  }
+  if (selectedPlacementIndices.value.length === 1 && !selectedLocked.value) {
+    swapSourceIndex.value = selectedPlacementIndices.value[0]!
+    status.value = '已选中第 1 张图片，请直接点击画布上另一张图片交换位置（Esc 取消）。'
+    return
+  }
+  status.value = '请先选择 2 张图片（可 Shift 点选、拖框多选，或先点选 1 张再点「交换位置」）。'
 }
 
 function distributeSelected(axis: 'x' | 'y'): void {
@@ -1097,6 +1151,22 @@ function onPointerDown(event: PointerEvent): void {
     const slot = placements.value[index]
     if (point.xMm >= slot.xMm && point.xMm <= slot.xMm + slot.widthMm && point.yMm >= slot.yMm && point.yMm <= slot.yMm + slot.heightMm) break
     index -= 1
+  }
+  if (swapSourceIndex.value !== null && !event.shiftKey) {
+    if (index < 0) {
+      swapSourceIndex.value = null
+    } else {
+      event.preventDefault()
+      if (index < lockedPlacements.value.length) {
+        status.value = '锁定组需先解锁后再交换位置。'
+      } else if (index === swapSourceIndex.value) {
+        swapSourceIndex.value = null
+        status.value = '已取消交换位置。'
+      } else {
+        performSwap([swapSourceIndex.value, index])
+      }
+      return
+    }
   }
   if (index < 0) {
     const initialIndices = [...selectedPlacementIndices.value]
@@ -1732,8 +1802,17 @@ function onSheetCountChange(kind: 'total' | 'index', event: Event): void {
           <span class="text-slate-300">拖动四角缩放</span>
         </div>
         </template>
-        <p v-else class="shrink-0 text-xs text-slate-300">{{ selectedPlacementIndices.length ? '拖动任一选中图片整体移动；Shift 点选增减。' : '点击图片选中并拖动；空白处拖框多选。' }}</p>
+        <p v-else class="shrink-0 text-xs text-slate-300">{{ swapSourceIndex !== null ? '请点击画布上另一张图片完成位置交换（Esc 取消）。' : selectedPlacementIndices.length === 2 ? '已选 2 张，可点击「交换位置」互换，或拖动整体移动。' : selectedPlacementIndices.length ? '拖动任一选中图片整体移动；Shift 点选增减。' : '点击图片选中并拖动；空白处拖框多选，Shift 点选 2 张可交换位置。' }}</p>
         <div class="ml-auto flex shrink-0 items-center gap-1.5 text-xs" aria-label="框选与等间距排列">
+          <button
+            type="button"
+            class="studio-toolbar"
+            :class="swapSourceIndex !== null ? '!border-violet-400 !bg-violet-600 !text-white' : ''"
+            :aria-pressed="swapSourceIndex !== null"
+            title="选中 2 张图片直接互换位置；也可先选 1 张点此按钮再点目标图片"
+            :disabled="(selectedPlacementIndices.length !== 2 && selectedPlacementIndices.length !== 1 && swapSourceIndex === null) || selectedLocked || exporting || uploading || canvasInteracting"
+            @click="swapSelected"
+          >{{ swapSourceIndex !== null ? '取消交换' : '交换位置' }}</button>
           <button type="button" class="studio-toolbar" title="至少选中 3 张图片后，横向等间距排列" :disabled="selectedPlacementIndices.length < 3 || exporting || uploading || canvasInteracting" @click="distributeSelected('x')">横向等间距</button>
           <button type="button" class="studio-toolbar" title="至少选中 3 张图片后，纵向等间距排列" :disabled="selectedPlacementIndices.length < 3 || exporting || uploading || canvasInteracting" @click="distributeSelected('y')">纵向等间距</button>
           <button type="button" class="shrink-0 px-2 py-1 text-slate-300 disabled:opacity-40" :disabled="(selectedPlacementIndex === null && !selectedPlacementIndices.length) || canvasInteracting" aria-keyshortcuts="Escape" @click="clearCanvasSelection">取消选择 (Esc)</button>

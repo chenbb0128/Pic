@@ -111,3 +111,51 @@ describe('box selection and equal spacing', () => {
     expect(() => adjustments.distributePlacements([...slots, { ...slots[3], xMm: 63, yMm: 15 }], [0, 1, 2], 'x', paper)).not.toThrow()
   })
 })
+
+describe('swapPlacements', () => {
+  const paper = { widthMm: 144, heightMm: 210, marginMm: 4 }
+
+  it('swaps centers of two selected photos while keeping their exact sizes when there is no overlap', () => {
+    const slots: Placement[] = [
+      { itemId: 'apple', xMm: 10, yMm: 10.4, widthMm: 15, heightMm: 14.2 },
+      { itemId: 'santa', xMm: 30.75, yMm: 10, widthMm: 13.5, heightMm: 15 },
+      { itemId: 'wreath', xMm: 50, yMm: 10, widthMm: 15, heightMm: 15 },
+    ]
+    const { placements: swapped, resized } = adjustments.swapPlacements(slots, [0, 1], paper)
+    expect(resized).toBe(false)
+    // Center of slot 0 was (17.5, 17.5); center of slot 1 was (37.5, 17.5)
+    expect(swapped[0]!.xMm + swapped[0]!.widthMm / 2).toBeCloseTo(37.5, 5)
+    expect(swapped[0]!.yMm + swapped[0]!.heightMm / 2).toBeCloseTo(17.5, 5)
+    expect(swapped[1]!.xMm + swapped[1]!.widthMm / 2).toBeCloseTo(17.5, 5)
+    expect(swapped[1]!.yMm + swapped[1]!.heightMm / 2).toBeCloseTo(17.5, 5)
+    expect(swapped[0]!.widthMm).toBe(15)
+    expect(swapped[1]!.widthMm).toBe(13.5)
+    expect(swapped[2]).toEqual(slots[2])
+    // Does not mutate input
+    expect(slots[0]!.xMm).toBe(10)
+  })
+
+  it('proportionally fits photos into each other’s frames when swapping differently-sized adjacent cells would overlap neighbors', () => {
+    const mixed: Placement[] = [
+      { itemId: 'big', xMm: 10, yMm: 10, widthMm: 30, heightMm: 30 },
+      { itemId: 'bigNeighbor', xMm: 42, yMm: 10, widthMm: 30, heightMm: 30 },
+      { itemId: 'smallA', xMm: 10, yMm: 42, widthMm: 15, heightMm: 15 },
+      { itemId: 'smallB', xMm: 27, yMm: 42, widthMm: 15, heightMm: 15 },
+    ]
+    const { placements: swapped, resized } = adjustments.swapPlacements(mixed, [0, 2], paper)
+    expect(resized).toBe(true)
+    expect(swapped[0]).toEqual({ itemId: 'big', xMm: 10, yMm: 42, widthMm: 15, heightMm: 15 })
+    expect(swapped[2]).toEqual({ itemId: 'smallA', xMm: 10, yMm: 10, widthMm: 30, heightMm: 30 })
+  })
+
+  it('rejects non-pair selections and locked placements', () => {
+    const slots: Placement[] = [
+      { itemId: 'a', xMm: 10, yMm: 10, widthMm: 15, heightMm: 15 },
+      { itemId: 'b', xMm: 30, yMm: 10, widthMm: 15, heightMm: 15 },
+      { itemId: 'c', xMm: 50, yMm: 10, widthMm: 15, heightMm: 15 },
+    ]
+    expect(() => adjustments.swapPlacements(slots, [0], paper)).toThrow('2 张')
+    expect(() => adjustments.swapPlacements(slots, [0, 1, 2], paper)).toThrow('2 张')
+    expect(() => adjustments.swapPlacements(slots, [0, 1], paper, 1)).toThrow('锁定')
+  })
+})

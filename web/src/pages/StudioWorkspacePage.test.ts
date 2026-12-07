@@ -981,6 +981,43 @@ describe('overflow artboards', () => {
     } finally { state.preview = null; cleanup() }
   })
 
+  it('swaps two selected photos immediately or via two-step single-selection pick mode', async () => {
+    const { state, asset, cleanup } = mountWorkspace()
+    const canvas = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 108, height: 108 }),
+      setPointerCapture() {}, hasPointerCapture: () => true, releasePointerCapture() {}, getContext: () => null }
+    const ptr = (x: number, y: number, shiftKey = false) => ({ clientX: x, clientY: y, pointerId: 1,
+      pointerType: 'mouse', button: 0, isPrimary: true, shiftKey, type: 'pointerdown', preventDefault() {} })
+    try {
+      state.assets = [asset('apple', 1, 15), asset('santa', 1, 15)]
+      state.resetLayout()
+      state.manualPlacements = [
+        { itemId: 'apple', xMm: 10, yMm: 10, widthMm: 15, heightMm: 15 },
+        { itemId: 'santa', xMm: 40, yMm: 10, widthMm: 15, heightMm: 15 },
+      ]
+      state.preview = canvas
+      // Way 1: select both via Shift+click, then click swapSelected
+      state.onPointerDown(ptr(17, 17, false))
+      state.onPointerEnd(ptr(17, 17, false))
+      state.onPointerDown(ptr(47, 17, true))
+      expect(state.selectedPlacementIndices).toEqual([0, 1])
+      state.swapSelected()
+      expect(state.placements[0]!.xMm).toBeCloseTo(40, 5)
+      expect(state.placements[1]!.xMm).toBeCloseTo(10, 5)
+
+      // Way 2: select 1 photo, click swapSelected to enter pick mode, then click the 2nd photo
+      state.clearCanvasSelection()
+      state.onPointerDown(ptr(47, 17, false))
+      state.onPointerEnd(ptr(47, 17, false))
+      expect(state.selectedPlacementIndices).toEqual([0])
+      state.swapSelected()
+      expect(state.swapSourceIndex).toBe(0)
+      state.onPointerDown(ptr(17, 17, false))
+      expect(state.swapSourceIndex).toBeNull()
+      expect(state.placements[0]!.xMm).toBeCloseTo(10, 5)
+      expect(state.placements[1]!.xMm).toBeCloseTo(40, 5)
+    } finally { state.preview = null; cleanup() }
+  })
+
   it('deletes an earlier inactive board without changing the active layout or shared images', async () => {
     const { state, asset, cleanup } = mountWorkspace()
     const revoke = vi.spyOn(URL, 'revokeObjectURL')

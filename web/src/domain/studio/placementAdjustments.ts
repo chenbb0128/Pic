@@ -50,6 +50,85 @@ export function distributePlacements(placements: Placement[], indices: number[],
   return result
 }
 
+export function swapPlacements(
+  placements: Placement[],
+  indices: number[],
+  paper: PaperSize,
+  lockedCount = 0,
+  contourFor?: PlacementContour,
+): { placements: Placement[]; resized: boolean } {
+  const marginMm = paper.marginMm ?? DEFAULT_PAPER_MARGIN_MM
+  const selected = [...new Set(indices)]
+  if (selected.length !== 2) throw new Error('请选择 2 张图片后再交换位置。')
+  if (selected.some(index => !Number.isInteger(index) || !placements[index])) throw new Error('选区已变化，请重新选择图片。')
+  if (selected.some(index => index < lockedCount)) throw new Error('锁定组需先解锁后再交换位置。')
+
+  const [indexA, indexB] = selected as [number, number]
+  const slotA = placements[indexA]!
+  const slotB = placements[indexB]!
+  const centerAx = slotA.xMm + slotA.widthMm / 2
+  const centerAy = slotA.yMm + slotA.heightMm / 2
+  const centerBx = slotB.xMm + slotB.widthMm / 2
+  const centerBy = slotB.yMm + slotB.heightMm / 2
+  const selectedSet = new Set([indexA, indexB])
+
+  // Prefer preserving each photo's exact original size and swapping centers.
+  const directA: Placement = {
+    ...slotA,
+    xMm: clampPaperPosition(centerBx - slotA.widthMm / 2, slotA.widthMm, paper.widthMm, marginMm),
+    yMm: clampPaperPosition(centerBy - slotA.heightMm / 2, slotA.heightMm, paper.heightMm, marginMm),
+  }
+  const directB: Placement = {
+    ...slotB,
+    xMm: clampPaperPosition(centerAx - slotB.widthMm / 2, slotB.widthMm, paper.widthMm, marginMm),
+    yMm: clampPaperPosition(centerAy - slotB.heightMm / 2, slotB.heightMm, paper.heightMm, marginMm),
+  }
+  const directResult = [...placements]
+  directResult[indexA] = directA
+  directResult[indexB] = directB
+  if (
+    !outsidePaperMargin(directA, paper) &&
+    !outsidePaperMargin(directB, paper) &&
+    !findSpacingConflict(directResult, contourFor, selectedSet)
+  ) {
+    return { placements: directResult, resized: false }
+  }
+
+  // Fallback for differently-sized cells (e.g. mixed sticker sizes or top1-bottom2): fit each into the other's frame.
+  const scaleA = Math.min(slotB.widthMm / slotA.widthMm, slotB.heightMm / slotA.heightMm)
+  const widthA = slotA.widthMm * scaleA
+  const heightA = slotA.heightMm * scaleA
+  const fittedA: Placement = {
+    ...slotA,
+    xMm: clampPaperPosition(centerBx - widthA / 2, widthA, paper.widthMm, marginMm),
+    yMm: clampPaperPosition(centerBy - heightA / 2, heightA, paper.heightMm, marginMm),
+    widthMm: widthA,
+    heightMm: heightA,
+  }
+  const scaleB = Math.min(slotA.widthMm / slotB.widthMm, slotA.heightMm / slotB.heightMm)
+  const widthB = slotB.widthMm * scaleB
+  const heightB = slotB.heightMm * scaleB
+  const fittedB: Placement = {
+    ...slotB,
+    xMm: clampPaperPosition(centerAx - widthB / 2, widthB, paper.widthMm, marginMm),
+    yMm: clampPaperPosition(centerAy - heightB / 2, heightB, paper.heightMm, marginMm),
+    widthMm: widthB,
+    heightMm: heightB,
+  }
+  const fittedResult = [...placements]
+  fittedResult[indexA] = fittedA
+  fittedResult[indexB] = fittedB
+  if (
+    !outsidePaperMargin(fittedA, paper) &&
+    !outsidePaperMargin(fittedB, paper) &&
+    !findSpacingConflict(fittedResult, contourFor, selectedSet)
+  ) {
+    return { placements: fittedResult, resized: true }
+  }
+
+  throw new Error('交换后会与其他图案重叠或超出留边，请先调整周边位置。')
+}
+
 export function resizePlacement(placements: Placement[], index: number, widthMm: number, paper: PaperSize): Placement[] {
   const marginMm = paper.marginMm ?? DEFAULT_PAPER_MARGIN_MM
   const selected = placements[index]
