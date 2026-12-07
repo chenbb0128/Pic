@@ -56,6 +56,7 @@ export interface SplitCell {
   yMm: number
   widthMm: number
   heightMm: number
+  rowIndex?: number
 }
 
 function fixedStickerCells(
@@ -90,7 +91,8 @@ function fixedStickerCells(
 
   const cells: SplitCell[] = []
   let y = startY
-  for (const row of rows) {
+  for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+    const row = rows[rowIndex]!
     const rowGapX = row.cols > 1 ? (blockW - row.cols * row.sizeMm) / (row.cols - 1) : 0
     const rowStartX = row.cols > 1 ? startX : startX + (blockW - row.sizeMm) / 2
     for (let col = 0; col < row.cols; col += 1) {
@@ -99,6 +101,7 @@ function fixedStickerCells(
         yMm: y,
         widthMm: row.sizeMm,
         heightMm: row.sizeMm,
+        rowIndex,
       })
     }
     y += row.sizeMm + effGy
@@ -243,7 +246,10 @@ export function arrangeSplitItems(
   const placements: Placement[] = []
   let assignedIndex = 0
   for (const cell of cells) {
-    const item = active[assignedIndex % active.length]!
+    const item =
+      cell.rowIndex !== undefined
+        ? active[cell.rowIndex % active.length]!
+        : active[assignedIndex % active.length]!
     const placement = fitItemInCell(item, cell, autoRotate)
     if (reserved.length && overlapsReserved(placement, reserved, gapXmm, gapYmm)) {
       continue

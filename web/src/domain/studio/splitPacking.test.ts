@@ -197,4 +197,44 @@ describe('split-grid packing (分格拼版)', () => {
     expect(result.placements[10]!.widthMm).toBeCloseTo(10, 5)
     expect(result.placements[10]!.heightMm).toBeCloseTo(5, 5)
   })
+
+  it('fills each row with the same image across fixed-size sticker templates when multiple images are selected', () => {
+    const items = ['apple', 'wreath', 'ginger', 'santa'].map((id) => ({
+      id,
+      widthMm: 15,
+      heightMm: 15,
+      quantity: 4,
+      selected: true,
+    }))
+
+    // 小号 1.5×1.5cm (3×6): 6 rows, each row repeats one image across all 3 columns
+    const small = arrangeSplitItems(a5Portrait, items, 4, 4, 'sticker-small-18', true)
+    expect(small.placements.map((p) => p.itemId)).toEqual([
+      'apple', 'apple', 'apple',
+      'wreath', 'wreath', 'wreath',
+      'ginger', 'ginger', 'ginger',
+      'santa', 'santa', 'santa',
+      'apple', 'apple', 'apple',
+      'wreath', 'wreath', 'wreath',
+    ])
+
+    // 大号 3×3cm (2×4): 4 rows, each row repeats one image across 2 columns
+    const large = arrangeSplitItems(a5Portrait, items, 4, 4, 'sticker-large-8', true)
+    expect(large.placements.map((p) => p.itemId)).toEqual([
+      'apple', 'apple',
+      'wreath', 'wreath',
+      'ginger', 'ginger',
+      'santa', 'santa',
+    ])
+
+    // 混合尺寸 (14贴: 2+2+3+3+4): 5 rows, each row repeats one image
+    const mixed = arrangeSplitItems(a5Portrait, items, 2, 2, 'sticker-mixed-14', true)
+    expect(mixed.placements.map((p) => p.itemId)).toEqual([
+      'apple', 'apple',
+      'wreath', 'wreath',
+      'ginger', 'ginger', 'ginger',
+      'santa', 'santa', 'santa',
+      'apple', 'apple', 'apple', 'apple',
+    ])
+  })
 })
