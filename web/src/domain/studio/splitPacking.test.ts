@@ -207,15 +207,38 @@ describe('split-grid packing (分格拼版)', () => {
       selected: true,
     }))
 
-    // 小号 1.5×1.5cm (3×6): 6 rows, each row repeats one image across all 3 columns
+    // 小号 1.5×1.5cm (3×6) with 4 images (a,b,c,d): aaa / bbb / ccc / ddd / abb / ccd (counts 4,5,5,4)
     const small = arrangeSplitItems(a5Portrait, items, 4, 4, 'sticker-small-18', true)
     expect(small.placements.map((p) => p.itemId)).toEqual([
       'apple', 'apple', 'apple',
       'wreath', 'wreath', 'wreath',
       'ginger', 'ginger', 'ginger',
       'santa', 'santa', 'santa',
+      'apple', 'wreath', 'wreath',
+      'ginger', 'ginger', 'santa',
+    ])
+
+    // 小号 1.5×1.5cm with 3 images: 2 full rows per image (6,6,6)
+    const smallThree = arrangeSplitItems(a5Portrait, items.slice(0, 3), 4, 4, 'sticker-small-18', true)
+    expect(smallThree.placements.map((p) => p.itemId)).toEqual([
       'apple', 'apple', 'apple',
       'wreath', 'wreath', 'wreath',
+      'ginger', 'ginger', 'ginger',
+      'apple', 'apple', 'apple',
+      'wreath', 'wreath', 'wreath',
+      'ginger', 'ginger', 'ginger',
+    ])
+
+    // 小号 1.5×1.5cm with 5 images: 5 full rows + abc on row 6 (4,4,4,3,3)
+    const fiveItems = [...items, { id: 'tree', widthMm: 15, heightMm: 15, quantity: 4, selected: true }]
+    const smallFive = arrangeSplitItems(a5Portrait, fiveItems, 4, 4, 'sticker-small-18', true)
+    expect(smallFive.placements.map((p) => p.itemId)).toEqual([
+      'apple', 'apple', 'apple',
+      'wreath', 'wreath', 'wreath',
+      'ginger', 'ginger', 'ginger',
+      'santa', 'santa', 'santa',
+      'tree', 'tree', 'tree',
+      'apple', 'wreath', 'ginger',
     ])
 
     // 大号 3×3cm (2×4): 4 rows, each row repeats one image across 2 columns

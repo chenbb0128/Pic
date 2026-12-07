@@ -225,6 +225,88 @@ function fitItemInCell(item: LayoutItem, cell: SplitCell, autoRotate: boolean): 
   }
 }
 
+function assignFixedStickerSlots(
+  template: SplitTemplate,
+  rows: readonly FixedRowSpec[],
+  itemCount: number,
+): number[] {
+  const sameCols = rows.every((r) => r.cols === rows[0]?.cols)
+  if (!sameCols || template === 'sticker-mixed-14') {
+    const out: number[] = []
+    rows.forEach((row, rowIndex) => {
+      const idx = rowIndex % itemCount
+      for (let col = 0; col < row.cols; col += 1) out.push(idx)
+    })
+    return out
+  }
+
+  const rowCount = rows.length
+  const cols = rows[0]!.cols
+  const totalSlots = rowCount * cols
+
+  if (itemCount > rowCount) {
+    // More images than rows: distribute total slots evenly, keeping each image's copies contiguous.
+    const out: number[] = []
+    const base = Math.floor(totalSlots / itemCount)
+    const extra = totalSlots % itemCount
+    for (let i = 0; i < itemCount; i += 1) {
+      const count = base + (i < extra ? 1 : 0)
+      for (let k = 0; k < count; k += 1) out.push(i)
+    }
+    return out.slice(0, totalSlots)
+  }
+
+  const out: number[] = []
+  const fullRounds = Math.floor(rowCount / itemCount)
+  const fullRowCount = fullRounds * itemCount
+  for (let rowIndex = 0; rowIndex < fullRowCount; rowIndex += 1) {
+    const idx = rowIndex % itemCount
+    for (let col = 0; col < cols; col += 1) out.push(idx)
+  }
+
+  const remRows = rowCount - fullRowCount
+  if (remRows === 0) return out
+
+  const remSlots = remRows * cols
+  if (remSlots < itemCount) {
+    for (let i = 0; i < remSlots; i += 1) out.push(i)
+    return out
+  }
+
+  // Distribute remaining rows evenly across all items without splitting items across row boundaries
+  // when each remaining row has a clean slice (e.g. 4 items in 1.5cm 3×6 => abb, ccd).
+  if (itemCount >= remRows) {
+    let cursor = 0
+    for (let r = 0; r < remRows; r += 1) {
+      const remainingRows = remRows - r
+      const remainingItems = itemCount - cursor
+      const groupSize = Math.ceil(remainingItems / remainingRows)
+      const slice: number[] = []
+      for (let j = 0; j < groupSize; j += 1) slice.push(cursor + j)
+      cursor += groupSize
+
+      const rowBase = Math.floor(cols / slice.length)
+      const rowExtra = cols % slice.length
+      const trailingExtra = r % 2 === 0
+      for (let j = 0; j < slice.length; j += 1) {
+        const getsExtra = trailingExtra ? j >= slice.length - rowExtra : j < rowExtra
+        const count = rowBase + (getsExtra ? 1 : 0)
+        for (let k = 0; k < count; k += 1) out.push(slice[j]!)
+      }
+    }
+    return out
+  }
+
+  // Fallback when itemCount < remRows (e.g. 3 items, 2 remRows of 4 cols): balanced contiguous fill.
+  const base = Math.floor(remSlots / itemCount)
+  const extra = remSlots % itemCount
+  for (let i = 0; i < itemCount; i += 1) {
+    const count = base + (i < extra ? 1 : 0)
+    for (let k = 0; k < count; k += 1) out.push(i)
+  }
+  return out
+}
+
 export function arrangeSplitItems(
   paper: PaperSize,
   items: LayoutItem[],
@@ -243,13 +325,16 @@ export function arrangeSplitItems(
   const cells = splitTemplateCells(paper, template, gapXmm, gapYmm, autoGap)
   if (!cells.length) return { placements: [], overflow: 0 }
 
+  const fixedRows = FIXED_STICKER_ROWS[template]
+  const fixedAssignments = fixedRows ? assignFixedStickerSlots(template, fixedRows, active.length) : null
+
   const placements: Placement[] = []
   let assignedIndex = 0
-  for (const cell of cells) {
-    const item =
-      cell.rowIndex !== undefined
-        ? active[cell.rowIndex % active.length]!
-        : active[assignedIndex % active.length]!
+  for (let cellIndex = 0; cellIndex < cells.length; cellIndex += 1) {
+    const cell = cells[cellIndex]!
+    const item = fixedAssignments
+      ? active[fixedAssignments[cellIndex]!]!
+      : active[assignedIndex % active.length]!
     const placement = fitItemInCell(item, cell, autoRotate)
     if (reserved.length && overlapsReserved(placement, reserved, gapXmm, gapYmm)) {
       continue

@@ -1554,7 +1554,7 @@ function onSheetCountChange(kind: 'total' | 'index', event: Event): void {
         <p v-if="mode === 'smart'" class="mt-2 text-[11px] leading-5 text-[#a9bbe1]">按图片列表从上到下优先满足数量，再按所选方式填充剩余空间；保持尺寸和角度。{{ autoGap ? '自动间距为 5mm。' : '使用当前横纵间距。' }}</p>
         <p v-if="mode === 'neat'" class="mt-2 text-[11px] leading-5 text-[#a9bbe1]">整齐优先：按尺寸分块对齐，相近宽度的小图可在大图旁纵向叠放。不缩图、不自动旋转，不穿插透明空隙；列表靠前的数量优先，放不下可新建画板排剩余。{{ autoGap ? '自动使用固定 5mm 间距，不拉伸填满。' : '保持当前横纵间距。' }}无锁组时整体居中；有锁组时保留原位并避让。可能比智能填充少排。</p>
         <template v-if="mode === 'split'">
-          <p class="mt-2 text-[11px] leading-5 text-[#a9bbe1]">按固定分格或贴纸规格自动排布：1 张图自动填满全部格子；3×3 / 1.5×1.5 / 1×1cm 及混合尺寸多张图按整行同图依次循环排布，其余分格按列表顺序依次填入（开启自动间距可均匀铺满可用区域）。</p>
+          <p class="mt-2 text-[11px] leading-5 text-[#a9bbe1]">按固定分格或贴纸规格自动排布：1 张图自动填满全部格子；3×3 / 1.5×1.5 / 1×1cm 优先整行同图并均衡分配余行（如 4 图排 1.5cm 为 aaa/bbb/ccc/ddd/abb/ccd），其余分格按列表顺序依次填入（开启自动间距可均匀铺满可用区域）。</p>
           <h3 class="mb-1 mt-2 text-xs font-medium text-[#a9bbe1]">分格样式</h3>
           <div class="grid grid-cols-2 gap-1.5" role="group" aria-label="分格样式">
             <button
