@@ -78,7 +78,7 @@ jobs:
   mirror-to-nas:
     needs: [quality-gates, backend-quality-gates]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 45
     steps:
       - name: Checkout exact commit with history
         uses: actions/checkout@v4
@@ -99,6 +99,6 @@ jobs:
           printf '%s\n' "$NAS_SSH_KEY" > "$key_file"
           printf '%s\n' "$NAS_KNOWN_HOSTS" > "$known_hosts_file"
           chmod 600 "$key_file" "$known_hosts_file"
-          export GIT_SSH_COMMAND="ssh -i $key_file -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts_file -p $NAS_PORT"
+          export GIT_SSH_COMMAND="ssh -i $key_file -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$known_hosts_file -o ServerAliveInterval=30 -o ServerAliveCountMax=10 -p $NAS_PORT"
           git remote add nas "ssh://$NAS_USER@$NAS_HOST/volume1/docker/pic-git/Pic.git"
-          git push nas HEAD:refs/heads/master
+          git push --progress nas HEAD:refs/heads/master
