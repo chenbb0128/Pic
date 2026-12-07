@@ -48,123 +48,283 @@
   margin-top: 8px;
   font-size: 12px;
 }
-.cutout-editor {
-  margin-top: 10px;
-  padding: 12px;
-  border: 1px solid #e8dfe6;
-  border-radius: 12px;
+
+/* Modal Cutout Refinement Dialog */
+.cutout-dialog {
+  width: min(1160px, calc(100vw - 28px));
+  height: min(840px, calc(100dvh - 28px));
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 1px solid #e6dce2;
+  border-radius: 18px;
   background: #fff;
+  color: var(--ink, #28252d);
+  box-shadow: 0 24px 64px rgba(32, 20, 34, 0.24);
+  overflow: hidden;
 }
-.cutout-editor[hidden] {
-  display: none;
+.cutout-dialog::backdrop {
+  background: rgba(34, 27, 38, 0.56);
+  backdrop-filter: blur(3px);
 }
-.cutout-editor-controls {
-  display: grid;
-  gap: 9px;
+.cutout-dialog[open] {
+  display: flex;
+  flex-direction: column;
 }
-.cutout-editor-controls label {
-  display: grid;
-  gap: 5px;
-  color: #625761;
+.cutout-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid #eee6eb;
+  background: #fdfbfc;
+  flex: none;
+}
+.cutout-dialog-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.cutout-dialog-title h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #28252d;
+}
+.cutout-dialog-title span {
   font-size: 12px;
+  color: #827884;
 }
-.cutout-editor-controls select {
-  width: 100%;
-  height: 34px;
-  padding: 0 8px;
-  border: 1px solid #ddd3dc;
-  border-radius: 8px;
-  background: #fff;
-  color: #352d35;
-  font-size: 12px;
-}
-.cutout-editor-tools,
-.cutout-editor-actions {
+.cutout-dialog-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  gap: 10px 14px;
+  padding: 11px 20px;
+  border-bottom: 1px solid #f0e8ed;
+  background: #fff;
+  flex: none;
+}
+.cutout-toolbar-group {
+  display: flex;
+  align-items: center;
   gap: 6px;
 }
-.cutout-editor .btn {
-  width: auto;
-  height: 32px;
+.cutout-toolbar-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #655b66;
+  white-space: nowrap;
+}
+.cutout-dialog-toolbar select {
+  height: 34px;
+  min-width: 150px;
   padding: 0 10px;
+  border: 1px solid #dfd5dc;
+  border-radius: 8px;
+  background: #fff;
+  color: #28252d;
+  font-size: 12px;
+}
+.cutout-dialog .btn {
+  width: auto;
+  height: 34px;
+  padding: 0 12px;
   font-size: 12px;
   border-radius: 8px;
+  white-space: nowrap;
 }
-.cutout-editor .cutout-tool[aria-pressed="true"] {
-  border-color: #bf4b7d;
-  background: #fff1f6;
-  color: #a32d61;
+.cutout-dialog .cutout-tool[aria-pressed="true"] {
+  border-color: #d63d76;
+  background: #fff0f6;
+  color: #b4265c;
+  box-shadow: 0 2px 8px rgba(214, 61, 118, 0.14);
 }
-.cutout-brush-control {
-  display: grid !important;
-  grid-template-columns: auto minmax(70px, 1fr) 52px;
+.cutout-slider-inline {
+  display: inline-flex;
   align-items: center;
-  gap: 8px !important;
+  gap: 7px;
+  font-size: 12px;
+  color: #655b66;
 }
-.cutout-brush-control input {
-  width: 100%;
-  accent-color: #c44f83;
+.cutout-slider-inline input[type="range"] {
+  width: 108px;
+  accent-color: #df4c87;
+  cursor: pointer;
 }
-.cutout-brush-control output {
+.cutout-slider-inline output {
+  min-width: 48px;
   text-align: right;
-  color: #817781;
-  font-size: 11px;
+  font-size: 12px;
+  color: #7d737f;
+  font-variant-numeric: tabular-nums;
 }
-.cutout-editor-stage {
-  position: relative;
+.cutout-dialog-workbench {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+  padding: 14px 20px;
+  background: #faf7f9;
+}
+.cutout-pane {
+  min-width: 0;
+  min-height: 0;
   display: flex;
-  min-height: 180px;
-  max-height: 46vh;
+  flex-direction: column;
+  border: 1px solid #e7dde4;
+  border-radius: 14px;
+  background: #fff;
+  overflow: hidden;
+}
+.cutout-pane-head {
+  display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid #f1e9ee;
+  background: #fcfafb;
+  font-size: 12px;
+  flex: none;
+}
+.cutout-pane-head strong {
+  color: #352e37;
+  font-size: 13px;
+}
+.cutout-pane-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: #f5eff3;
+  color: #6f6471;
+}
+.cutout-pane-badge.is-editable {
+  background: #fff0f6;
+  color: #c2356b;
+  font-weight: 600;
+}
+.cutout-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
   overflow: auto;
-  margin-top: 10px;
-  border: 1px solid #e6e0e6;
-  border-radius: 10px;
+  padding: 12px;
   background-color: #fff;
   background-image:
-    linear-gradient(45deg, #e9e9e9 25%, transparent 25%),
-    linear-gradient(-45deg, #e9e9e9 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, #e9e9e9 75%),
-    linear-gradient(-45deg, transparent 75%, #e9e9e9 75%);
-  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
-  background-size: 16px 16px;
+    linear-gradient(45deg, #ece9ec 25%, transparent 25%),
+    linear-gradient(-45deg, #ece9ec 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #ece9ec 75%),
+    linear-gradient(-45deg, transparent 75%, #ece9ec 75%);
+  background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+  background-size: 20px 20px;
 }
-.cutout-editor-stage canvas {
+.cutout-stage.is-zoomed {
+  place-items: start;
+}
+.cutout-canvas-wrap {
+  position: relative;
+  line-height: 0;
+  flex: none;
+}
+.cutout-canvas-wrap canvas {
   display: block;
-  max-width: 100%;
-  max-height: 45vh;
-  width: auto;
-  height: auto;
-  cursor: crosshair;
-  touch-action: none;
-  box-shadow: none;
-}
-.cutout-editor-stage.is-zoomed {
-  align-items: flex-start;
-  justify-content: flex-start;
-}
-.cutout-editor-stage.is-zoomed canvas {
   max-width: none;
   max-height: none;
+  box-shadow: 0 4px 18px rgba(28, 18, 30, 0.08);
+  touch-action: none;
 }
-.cutout-brush-cursor {
+#cutoutOrigCanvas {
+  cursor: crosshair;
+}
+#cutoutEditCanvas {
+  cursor: none;
+}
+.cutout-brush-cursor,
+.cutout-mirror-cursor {
   position: absolute;
-  z-index: 2;
-  border: 1px solid #d63373;
+  z-index: 4;
   border-radius: 50%;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, .9);
   pointer-events: none;
   transform: translate(-50%, -50%);
 }
-.cutout-brush-cursor[hidden] {
+.cutout-brush-cursor {
+  border: 1.5px solid #e02d72;
+  background: rgba(230, 88, 136, 0.10);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.92);
+}
+.cutout-mirror-cursor {
+  border: 1.5px dashed #1085e8;
+  background: rgba(16, 133, 232, 0.10);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.92);
+}
+.cutout-brush-cursor::after,
+.cutout-mirror-cursor::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+.cutout-brush-cursor::after {
+  background: #e02d72;
+}
+.cutout-mirror-cursor::after {
+  background: #1085e8;
+}
+.cutout-brush-cursor[hidden],
+.cutout-mirror-cursor[hidden] {
   display: none;
 }
+.cutout-dialog-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 20px;
+  border-top: 1px solid #eee6eb;
+  background: #fff;
+  flex: none;
+}
 .cutout-editor-note {
-  margin: 8px 0 0;
-  color: #817781;
-  font-size: 11px;
+  margin: 0;
+  color: #6e6470;
+  font-size: 12px;
   line-height: 1.5;
+}
+.cutout-dialog-foot-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.cutout-dialog-foot-actions .btn {
+  height: 38px;
+  padding: 0 18px;
+  font-size: 13px;
+}
+@media (max-width: 580px) {
+  .cutout-dialog {
+    width: calc(100vw - 12px);
+    height: calc(100dvh - 12px);
+  }
+  .cutout-dialog-workbench {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+    padding: 10px 12px;
+    gap: 10px;
+  }
+  .cutout-dialog-toolbar,
+  .cutout-dialog-head,
+  .cutout-dialog-foot {
+    padding: 10px 12px;
+  }
 }

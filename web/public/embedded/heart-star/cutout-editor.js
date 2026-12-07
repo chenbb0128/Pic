@@ -56,80 +56,148 @@
     else paintEraseShape(ctx, points, brushWidth);
   }
 
+  // Maps a cursor position on either canvas to normalized (u, v) in [0, 1] and CSS pixel offsets on both wraps.
+  function computeMirrorPosition(normX, normY, displayWidth, displayHeight) {
+    const u = Math.max(0, Math.min(1, normX));
+    const v = Math.max(0, Math.min(1, normY));
+    return {
+      u,
+      v,
+      leftPx: u * displayWidth,
+      topPx: v * displayHeight,
+    };
+  }
+
   function mount({ anchor, store, getBoard, getSelectedIds, replaceImage, report, blocked = () => false }) {
     const toggle = document.createElement('button');
     toggle.type = 'button';
     toggle.id = 'cutoutEditorToggle';
     toggle.className = 'btn cutout-editor-toggle';
-    toggle.setAttribute('aria-expanded', 'false');
+    toggle.setAttribute('aria-haspopup', 'dialog');
     toggle.textContent = '手动微调抠图';
+    anchor.after(toggle);
 
-    const panel = document.createElement('section');
-    panel.id = 'cutoutEditor';
-    panel.className = 'cutout-editor';
-    panel.setAttribute('aria-label', '手动微调抠图');
-    panel.hidden = true;
-    panel.innerHTML =
-      '<div class="cutout-editor-controls">' +
-        '<label for="cutoutEditorPhoto"><span>选择要修边的照片</span><select id="cutoutEditorPhoto"></select></label>' +
-        '<div class="cutout-editor-tools" role="group" aria-label="修边工具">' +
+    const dialog = document.createElement('dialog');
+    dialog.id = 'cutoutEditorDialog';
+    dialog.className = 'cutout-dialog';
+    dialog.setAttribute('aria-labelledby', 'cutoutDialogHeading');
+    dialog.innerHTML =
+      '<header class="cutout-dialog-head">' +
+        '<div class="cutout-dialog-title">' +
+          '<h2 id="cutoutDialogHeading">手动微调抠图</h2>' +
+          '<span>左侧对照原图，右侧涂抹修边，蓝色与枚红光标实时镜像对应同一位置</span>' +
+        '</div>' +
+        '<button type="button" class="preview-tool" id="cutoutDialogClose" aria-label="关闭微调弹窗" title="关闭（不保存本次未确认修改）">✕</button>' +
+      '</header>' +
+      '<div class="cutout-dialog-toolbar">' +
+        '<div class="cutout-toolbar-group">' +
+          '<label class="cutout-toolbar-label" for="cutoutEditorPhoto">照片</label>' +
+          '<select id="cutoutEditorPhoto"></select>' +
+        '</div>' +
+        '<div class="cutout-toolbar-group" role="group" aria-label="修边工具">' +
           '<button type="button" class="btn cutout-tool" data-cutout-mode="erase" aria-pressed="true">擦除背景</button>' +
           '<button type="button" class="btn cutout-tool" data-cutout-mode="restore" aria-pressed="false">补回原图</button>' +
-          '<button type="button" class="btn cutout-tool" data-cutout-mode="revert" aria-pressed="false" title="恢复抠图前的原图内容">橡皮擦</button>' +
+          '<button type="button" class="btn cutout-tool" data-cutout-mode="revert" aria-pressed="false" title="直接还原为抠图前的原图内容">橡皮擦</button>' +
         '</div>' +
-        '<label class="cutout-brush-control" for="cutoutZoom"><span>预览缩放</span><input id="cutoutZoom" type="range" min="100" max="500" step="25" value="100"><output id="cutoutZoomValue" for="cutoutZoom">适合窗口</output></label>' +
-        '<label class="cutout-brush-control" for="cutoutBrushSize"><span>画笔大小</span><input id="cutoutBrushSize" type="range" min="1" max="64" value="20"><output id="cutoutBrushValue" for="cutoutBrushSize">20 px</output></label>' +
-        '<div class="cutout-editor-actions">' +
+        '<label class="cutout-slider-inline" for="cutoutZoom">' +
+          '<span>缩放</span>' +
+          '<input id="cutoutZoom" type="range" min="100" max="500" step="25" value="100">' +
+          '<output id="cutoutZoomValue" for="cutoutZoom">适合窗口</output>' +
+        '</label>' +
+        '<label class="cutout-slider-inline" for="cutoutBrushSize">' +
+          '<span>画笔</span>' +
+          '<input id="cutoutBrushSize" type="range" min="1" max="64" value="20">' +
+          '<output id="cutoutBrushValue" for="cutoutBrushSize">20 px</output>' +
+        '</label>' +
+        '<div class="cutout-toolbar-group">' +
           '<button type="button" class="btn" id="cutoutUndo" disabled>撤销</button>' +
           '<button type="button" class="btn" id="cutoutRedo" disabled>重做</button>' +
           '<button type="button" class="btn" id="cutoutReset" disabled>重置本张</button>' +
         '</div>' +
       '</div>' +
-      '<div class="cutout-editor-stage">' +
-        '<canvas id="cutoutEditCanvas" aria-label="透明抠图修边画布"></canvas>' +
-        '<div class="cutout-brush-cursor" id="cutoutBrushCursor" hidden></div>' +
+      '<div class="cutout-dialog-workbench">' +
+        '<section class="cutout-pane" aria-label="原图对照">' +
+          '<div class="cutout-pane-head">' +
+            '<strong>原图对照</strong>' +
+            '<span class="cutout-pane-badge">蓝色虚线圈 = 当前画笔对应原图位置</span>' +
+          '</div>' +
+          '<div class="cutout-stage" id="cutoutOrigStage">' +
+            '<div class="cutout-canvas-wrap" id="cutoutOrigWrap">' +
+              '<canvas id="cutoutOrigCanvas" aria-label="抠图前原图对照画布"></canvas>' +
+              '<div class="cutout-mirror-cursor" id="cutoutMirrorCursor" hidden></div>' +
+            '</div>' +
+          '</div>' +
+        '</section>' +
+        '<section class="cutout-pane" aria-label="可微调抠图画布">' +
+          '<div class="cutout-pane-head">' +
+            '<strong>微调画布（在此涂抹）</strong>' +
+            '<span class="cutout-pane-badge is-editable">拖动鼠标擦除残留或补回发丝耳朵</span>' +
+          '</div>' +
+          '<div class="cutout-stage" id="cutoutEditStage">' +
+            '<div class="cutout-canvas-wrap" id="cutoutEditWrap">' +
+              '<canvas id="cutoutEditCanvas" aria-label="透明抠图修边画布"></canvas>' +
+              '<div class="cutout-brush-cursor" id="cutoutBrushCursor" hidden></div>' +
+            '</div>' +
+          '</div>' +
+        '</section>' +
       '</div>' +
-      '<p class="cutout-editor-note" id="cutoutEditorStatus" role="status" aria-live="polite">擦除背景可去掉残留，补回原图可恢复误删耳朵或发丝，橡皮擦可还原抠图前原图。</p>';
+      '<footer class="cutout-dialog-foot">' +
+        '<p class="cutout-editor-note" id="cutoutEditorStatus" role="status" aria-live="polite">在右侧画布涂抹修改，左侧同步显示原图对应位置；点击“确认使用微调图片”后生效。</p>' +
+        '<div class="cutout-dialog-foot-actions">' +
+          '<button type="button" class="btn" id="cutoutCancel">取消</button>' +
+          '<button type="button" class="btn primary" id="cutoutConfirm">确认使用微调图片</button>' +
+        '</div>' +
+      '</footer>';
 
-    anchor.after(toggle, panel);
+    (document.body || document.documentElement).append(dialog);
 
-    const photoSelect = panel.querySelector('#cutoutEditorPhoto');
-    const canvas = panel.querySelector('#cutoutEditCanvas');
-    const context = canvas.getContext('2d');
-    const stage = panel.querySelector('.cutout-editor-stage');
-    const brushCursor = panel.querySelector('#cutoutBrushCursor');
-    const zoom = panel.querySelector('#cutoutZoom');
-    const zoomValue = panel.querySelector('#cutoutZoomValue');
-    const brush = panel.querySelector('#cutoutBrushSize');
-    const brushValue = panel.querySelector('#cutoutBrushValue');
-    const undoButton = panel.querySelector('#cutoutUndo');
-    const redoButton = panel.querySelector('#cutoutRedo');
-    const resetButton = panel.querySelector('#cutoutReset');
-    const status = panel.querySelector('#cutoutEditorStatus');
-    const toolButtons = [...panel.querySelectorAll('[data-cutout-mode]')];
+    const closeBtn = dialog.querySelector('#cutoutDialogClose');
+    const cancelBtn = dialog.querySelector('#cutoutCancel');
+    const confirmBtn = dialog.querySelector('#cutoutConfirm');
+    const photoSelect = dialog.querySelector('#cutoutEditorPhoto');
+    const origStage = dialog.querySelector('#cutoutOrigStage');
+    const editStage = dialog.querySelector('#cutoutEditStage');
+    const origWrap = dialog.querySelector('#cutoutOrigWrap');
+    const editWrap = dialog.querySelector('#cutoutEditWrap');
+    const origCanvas = dialog.querySelector('#cutoutOrigCanvas');
+    const editCanvas = dialog.querySelector('#cutoutEditCanvas');
+    const origCtx = origCanvas.getContext('2d');
+    const editCtx = editCanvas.getContext('2d');
+    const mirrorCursor = dialog.querySelector('#cutoutMirrorCursor');
+    const brushCursor = dialog.querySelector('#cutoutBrushCursor');
+    const zoom = dialog.querySelector('#cutoutZoom');
+    const zoomValue = dialog.querySelector('#cutoutZoomValue');
+    const brush = dialog.querySelector('#cutoutBrushSize');
+    const brushValue = dialog.querySelector('#cutoutBrushValue');
+    const undoButton = dialog.querySelector('#cutoutUndo');
+    const redoButton = dialog.querySelector('#cutoutRedo');
+    const resetButton = dialog.querySelector('#cutoutReset');
+    const status = dialog.querySelector('#cutoutEditorStatus');
+    const toolButtons = [...dialog.querySelectorAll('[data-cutout-mode]')];
 
     const records = new WeakMap();
     const state = {
+      open: false,
       entries: [],
-      activeRecord: null,
+      drafts: new Map(), // record -> { strokes: [...], redo: [...], dirty: false }
+      activeEntry: null,
+      displayW: 0,
+      displayH: 0,
       mode: 'erase',
       drawing: false,
       stroke: null,
+      syncingScroll: false,
     };
 
     function ensureRecord(image) {
       let rec = records.get(image);
-      if (rec) {
-        // If image was restored or replaced externally, sync base if needed
-        return rec;
-      }
+      if (rec) return rec;
       const storeOrig = store?.originalOf?.(image) || image;
       rec = {
         currentImage: image,
         baseImage: image,
         originalImage: storeOrig,
-        strokes: [],
-        redo: [],
+        savedStrokes: [],
       };
       records.set(image, rec);
       return rec;
@@ -141,8 +209,7 @@
         currentImage: resultImage,
         baseImage: baseImage || resultImage,
         originalImage: originalImage || baseImage || resultImage,
-        strokes: [],
-        redo: [],
+        savedStrokes: [],
       };
       records.set(resultImage, rec);
     }
@@ -164,92 +231,110 @@
       return list;
     }
 
+    function activeDraft() {
+      if (!state.activeEntry) return null;
+      return state.drafts.get(state.activeEntry.record) || null;
+    }
+
     function setStatus(msg) {
       status.textContent = msg;
     }
 
+    function hideCursors() {
+      brushCursor.hidden = true;
+      mirrorCursor.hidden = true;
+    }
+
     function updateHistoryButtons() {
-      const rec = state.activeRecord;
-      const disabled = !rec || state.drawing || blocked();
-      undoButton.disabled = disabled || !rec.strokes.length;
-      redoButton.disabled = disabled || !rec.redo.length;
-      resetButton.disabled = disabled || (!rec.strokes.length && !rec.redo.length);
+      const draft = activeDraft();
+      const disabled = !draft || state.drawing || blocked();
+      undoButton.disabled = disabled || !draft.strokes.length;
+      redoButton.disabled = disabled || !draft.redo.length;
+      resetButton.disabled = disabled || (!draft.strokes.length && !draft.redo.length);
     }
 
     function updatePreviewScale() {
-      if (!canvas.width || !canvas.height) return;
+      if (!editCanvas.width || !editCanvas.height) return;
       const zoomPercent = Number(zoom.value) || 100;
-      const fitWidth = Math.max(1, (stage.clientWidth || 260) - 4);
-      const fitHeight = Math.max(180, (typeof window !== 'undefined' ? window.innerHeight : 600) * 0.44);
-      const fitScale = Math.min(fitWidth / canvas.width, fitHeight / canvas.height, 1);
+      const stageW = Math.max(180, (editStage.clientWidth || 420) - 24);
+      const stageH = Math.max(180, (editStage.clientHeight || 420) - 24);
+      const fitScale = Math.min(stageW / editCanvas.width, stageH / editCanvas.height, 1);
       const scale = fitScale * zoomPercent / 100;
-      canvas.style.width = Math.max(1, Math.round(canvas.width * scale)) + 'px';
-      canvas.style.height = Math.max(1, Math.round(canvas.height * scale)) + 'px';
-      stage.classList.toggle('is-zoomed', zoomPercent > 100);
+      const dw = Math.max(1, Math.round(editCanvas.width * scale));
+      const dh = Math.max(1, Math.round(editCanvas.height * scale));
+      state.displayW = dw;
+      state.displayH = dh;
+
+      for (const node of [origCanvas, editCanvas, origWrap, editWrap]) {
+        node.style.width = dw + 'px';
+        node.style.height = dh + 'px';
+      }
+      const zoomed = zoomPercent > 100;
+      origStage.classList.toggle('is-zoomed', zoomed);
+      editStage.classList.toggle('is-zoomed', zoomed);
       zoomValue.value = zoomPercent === 100 ? '适合窗口' : zoomPercent + '%';
-      if (zoomPercent === 100) {
-        stage.scrollLeft = 0;
-        stage.scrollTop = 0;
+      if (!zoomed) {
+        origStage.scrollLeft = origStage.scrollTop = 0;
+        editStage.scrollLeft = editStage.scrollTop = 0;
       }
     }
 
     function repaintActive() {
-      const rec = state.activeRecord;
-      if (!rec || !context) return;
+      const entry = state.activeEntry;
+      const draft = activeDraft();
+      if (!entry || !draft || !editCtx || !origCtx) return;
+      const rec = entry.record;
       const w = rec.baseImage.naturalWidth || rec.baseImage.width;
       const h = rec.baseImage.naturalHeight || rec.baseImage.height;
       if (!w || !h) return;
-      if (canvas.width !== w) canvas.width = w;
-      if (canvas.height !== h) canvas.height = h;
-      context.clearRect(0, 0, w, h);
-      context.drawImage(rec.baseImage, 0, 0, w, h);
-      for (const stroke of rec.strokes) {
-        paintSegment(context, w, h, rec.originalImage, stroke.mode, stroke.points, stroke.width);
+      if (editCanvas.width !== w) editCanvas.width = w;
+      if (editCanvas.height !== h) editCanvas.height = h;
+      if (origCanvas.width !== w) origCanvas.width = w;
+      if (origCanvas.height !== h) origCanvas.height = h;
+
+      origCtx.clearRect(0, 0, w, h);
+      origCtx.drawImage(rec.originalImage, 0, 0, w, h);
+
+      editCtx.clearRect(0, 0, w, h);
+      editCtx.drawImage(rec.baseImage, 0, 0, w, h);
+      for (const stroke of draft.strokes) {
+        paintSegment(editCtx, w, h, rec.originalImage, stroke.mode, stroke.points, stroke.width);
       }
       updatePreviewScale();
-    }
-
-    function commitActive() {
-      const rec = state.activeRecord;
-      if (!rec || !canvas.width || !canvas.height) return;
-      const oldImage = rec.currentImage;
-      const out = document.createElement('canvas');
-      out.width = canvas.width;
-      out.height = canvas.height;
-      out.getContext('2d').drawImage(canvas, 0, 0);
-      rec.currentImage = out;
-      records.set(out, rec);
-      const rootOriginal = store?.originalOf?.(oldImage) || rec.originalImage;
-      store?.remember?.(out, rootOriginal, 'cutout');
-      replaceImage(oldImage, out);
     }
 
     function selectEntryIndex(index) {
       const entry = state.entries[index];
       if (!entry) {
-        state.activeRecord = null;
-        canvas.width = canvas.height = 0;
+        state.activeEntry = null;
+        editCanvas.width = editCanvas.height = 0;
+        origCanvas.width = origCanvas.height = 0;
+        hideCursors();
         updateHistoryButtons();
         return;
       }
       photoSelect.value = String(index);
-      state.activeRecord = entry.record;
+      state.activeEntry = entry;
+      if (!state.drafts.has(entry.record)) {
+        state.drafts.set(entry.record, {
+          strokes: entry.record.savedStrokes.map(s => ({ mode: s.mode, width: s.width, points: s.points.slice() })),
+          redo: [],
+          dirty: false,
+        });
+      }
+      hideCursors();
       repaintActive();
       updateHistoryButtons();
     }
 
-    function update() {
+    function openModal() {
       const entries = collectEntries();
+      if (!entries.length || blocked()) return;
       state.entries = entries;
-      const available = entries.length > 0 && !blocked();
-      toggle.disabled = !available;
-      if (!entries.length && !panel.hidden) {
-        panel.hidden = true;
-        toggle.textContent = '手动微调抠图';
-        toggle.setAttribute('aria-expanded', 'false');
-        state.activeRecord = null;
-      }
-      if (panel.hidden) return;
+      state.drafts = new Map();
+      state.drawing = false;
+      state.stroke = null;
+      state.open = true;
 
       photoSelect.replaceChildren();
       entries.forEach((entry, idx) => {
@@ -258,82 +343,166 @@
         opt.textContent = `照片 ${idx + 1}（${entry.ids.length} 处使用）`;
         photoSelect.append(opt);
       });
-      let activeIdx = entries.findIndex(e => e.record === state.activeRecord);
-      if (activeIdx < 0) {
-        const selected = new Set(getSelectedIds ? getSelectedIds() : []);
-        activeIdx = entries.findIndex(e => e.ids.some(id => selected.has(id)));
-        if (activeIdx < 0) activeIdx = 0;
-      }
-      if (!state.drawing) selectEntryIndex(activeIdx);
+
+      const selected = new Set(getSelectedIds ? getSelectedIds() : []);
+      let initialIdx = entries.findIndex(e => e.ids.some(id => selected.has(id)));
+      if (initialIdx < 0) initialIdx = 0;
+
+      if (dialog.open !== true) dialog.showModal();
+      zoom.value = '100';
+      selectEntryIndex(initialIdx);
+      // Measure stage dimensions after dialog layout settles
+      requestAnimationFrame(() => updatePreviewScale());
+      setStatus('在右侧画布拖动涂抹，左侧蓝色虚线圈实时指示原图对应位置；点击“确认使用微调图片”后生效。');
     }
 
-    function pointFromEvent(event) {
-      const rect = canvas.getBoundingClientRect();
+    function closeModal(commit) {
+      const entriesSnapshot = state.entries.slice();
+      const draftsSnapshot = new Map(state.drafts);
+      state.drawing = false;
+      state.stroke = null;
+      state.open = false;
+      state.drafts.clear();
+      state.activeEntry = null;
+      hideCursors();
+      if (dialog.open) dialog.close();
+
+      if (commit) {
+        let updatedCount = 0;
+        for (const entry of entriesSnapshot) {
+          const rec = entry.record;
+          const draft = draftsSnapshot.get(rec);
+          if (!draft || !draft.dirty) continue;
+          const w = rec.baseImage.naturalWidth || rec.baseImage.width;
+          const h = rec.baseImage.naturalHeight || rec.baseImage.height;
+          if (!w || !h) continue;
+          const out = document.createElement('canvas');
+          out.width = w;
+          out.height = h;
+          const outCtx = out.getContext('2d');
+          outCtx.drawImage(rec.baseImage, 0, 0, w, h);
+          for (const s of draft.strokes) {
+            paintSegment(outCtx, w, h, rec.originalImage, s.mode, s.points, s.width);
+          }
+          const oldImage = rec.currentImage;
+          rec.savedStrokes = draft.strokes.map(s => ({ mode: s.mode, width: s.width, points: s.points.slice() }));
+          rec.currentImage = out;
+          records.set(out, rec);
+          const rootOriginal = store?.originalOf?.(oldImage) || rec.originalImage;
+          store?.remember?.(out, rootOriginal, 'cutout');
+          replaceImage(oldImage, out);
+          updatedCount++;
+        }
+        if (updatedCount > 0) {
+          report?.(`已应用 ${updatedCount} 张照片的微调结果到当前排版。`);
+        }
+      }
+
+      update();
+    }
+
+    function update() {
+      const entries = collectEntries();
+      toggle.disabled = !entries.length || blocked();
+    }
+
+    function syncMirroredCursors(sourceCanvas, event) {
+      const rect = sourceCanvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const diameter = Number(brush.value) || 20;
+      const pos = computeMirrorPosition(
+        (event.clientX - rect.left) / rect.width,
+        (event.clientY - rect.top) / rect.height,
+        state.displayW || rect.width,
+        state.displayH || rect.height
+      );
+      for (const cursor of [brushCursor, mirrorCursor]) {
+        cursor.style.width = diameter + 'px';
+        cursor.style.height = diameter + 'px';
+        cursor.style.left = pos.leftPx + 'px';
+        cursor.style.top = pos.topPx + 'px';
+        cursor.hidden = false;
+      }
+    }
+
+    function pointFromEditEvent(event) {
+      const rect = editCanvas.getBoundingClientRect();
       if (!rect.width || !rect.height) return null;
       return {
-        x: Math.max(0, Math.min(canvas.width, (event.clientX - rect.left) * canvas.width / rect.width)),
-        y: Math.max(0, Math.min(canvas.height, (event.clientY - rect.top) * canvas.height / rect.height)),
+        x: Math.max(0, Math.min(editCanvas.width, (event.clientX - rect.left) * editCanvas.width / rect.width)),
+        y: Math.max(0, Math.min(editCanvas.height, (event.clientY - rect.top) * editCanvas.height / rect.height)),
       };
     }
 
     function strokeWidth() {
-      const rect = canvas.getBoundingClientRect();
-      return Math.max(0.5, Number(brush.value) * (rect.width ? canvas.width / rect.width : 1));
+      const rect = editCanvas.getBoundingClientRect();
+      return Math.max(0.5, Number(brush.value) * (rect.width ? editCanvas.width / rect.width : 1));
     }
 
-    function updateBrushCursor(event) {
-      const rect = stage.getBoundingClientRect();
-      brushCursor.style.width = Number(brush.value) + 'px';
-      brushCursor.style.height = Number(brush.value) + 'px';
-      brushCursor.style.left = (event.clientX - rect.left + stage.scrollLeft - stage.clientLeft) + 'px';
-      brushCursor.style.top = (event.clientY - rect.top + stage.scrollTop - stage.clientTop) + 'px';
-      brushCursor.hidden = false;
+    // Synchronize scroll positions between original stage and editable stage when zoomed
+    function syncStageScroll(from, to) {
+      if (state.syncingScroll) return;
+      state.syncingScroll = true;
+      to.scrollLeft = from.scrollLeft;
+      to.scrollTop = from.scrollTop;
+      state.syncingScroll = false;
     }
+    origStage.addEventListener('scroll', () => syncStageScroll(origStage, editStage));
+    editStage.addEventListener('scroll', () => syncStageScroll(editStage, origStage));
 
-    canvas.addEventListener('pointerdown', event => {
+    // Hover on left original canvas also mirrors cursor onto right editable canvas
+    origCanvas.addEventListener('pointerenter', event => syncMirroredCursors(origCanvas, event));
+    origCanvas.addEventListener('pointermove', event => syncMirroredCursors(origCanvas, event));
+    origCanvas.addEventListener('pointerleave', () => { if (!state.drawing) hideCursors(); });
+
+    editCanvas.addEventListener('pointerenter', event => syncMirroredCursors(editCanvas, event));
+    editCanvas.addEventListener('pointerleave', () => { if (!state.drawing) hideCursors(); });
+
+    editCanvas.addEventListener('pointerdown', event => {
       if (blocked() || event.button !== 0) return;
-      const rec = state.activeRecord, point = pointFromEvent(event);
-      if (!rec || !point) return;
+      const entry = state.activeEntry, draft = activeDraft(), point = pointFromEditEvent(event);
+      if (!entry || !draft || !point) return;
       event.preventDefault();
-      canvas.setPointerCapture?.(event.pointerId);
+      editCanvas.setPointerCapture?.(event.pointerId);
+      syncMirroredCursors(editCanvas, event);
       state.drawing = true;
       state.stroke = { mode: state.mode, width: strokeWidth(), points: [point] };
-      paintSegment(context, canvas.width, canvas.height, rec.originalImage, state.stroke.mode, state.stroke.points, state.stroke.width);
+      paintSegment(editCtx, editCanvas.width, editCanvas.height, entry.record.originalImage, state.stroke.mode, state.stroke.points, state.stroke.width);
       updateHistoryButtons();
     });
 
-    canvas.addEventListener('pointermove', event => {
-      updateBrushCursor(event);
-      if (!state.drawing || !state.stroke || !state.activeRecord) return;
-      const point = pointFromEvent(event);
+    editCanvas.addEventListener('pointermove', event => {
+      syncMirroredCursors(editCanvas, event);
+      if (!state.drawing || !state.stroke || !state.activeEntry) return;
+      const point = pointFromEditEvent(event);
       if (!point) return;
       const previous = state.stroke.points[state.stroke.points.length - 1];
       if (Math.hypot(point.x - previous.x, point.y - previous.y) < 0.5) return;
       state.stroke.points.push(point);
-      paintSegment(context, canvas.width, canvas.height, state.activeRecord.originalImage, state.stroke.mode, [previous, point], state.stroke.width);
+      paintSegment(editCtx, editCanvas.width, editCanvas.height, state.activeEntry.record.originalImage, state.stroke.mode, [previous, point], state.stroke.width);
     });
 
     function finishStroke() {
       if (!state.drawing || !state.stroke) return;
-      const rec = state.activeRecord, finished = state.stroke;
+      const draft = activeDraft(), finished = state.stroke;
       state.drawing = false;
       state.stroke = null;
-      if (rec) {
-        rec.strokes.push(finished);
-        rec.redo.length = 0;
-        commitActive();
-        const messages = { erase: '已擦除涂抹区域并同步到排版。', restore: '已补回原图细节并同步到排版。', revert: '已还原涂抹区域为原图内容。' };
-        const msg = messages[finished.mode] || '修边已同步到排版。';
-        setStatus(msg);
-        report?.(msg);
+      if (draft) {
+        draft.strokes.push(finished);
+        draft.redo.length = 0;
+        draft.dirty = true;
+        const labels = {
+          erase: '已擦除区域（点击右下角“确认使用微调图片”生效）。',
+          restore: '已从原图补回细节（点击右下角“确认使用微调图片”生效）。',
+          revert: '已还原为原图区域（点击右下角“确认使用微调图片”生效）。',
+        };
+        setStatus(labels[finished.mode] || '已记录涂抹修改。');
       }
       updateHistoryButtons();
     }
 
-    canvas.addEventListener('pointerup', finishStroke);
-    canvas.addEventListener('pointercancel', finishStroke);
-    canvas.addEventListener('pointerenter', updateBrushCursor);
-    canvas.addEventListener('pointerleave', () => { if (!state.drawing) brushCursor.hidden = true; });
+    editCanvas.addEventListener('pointerup', finishStroke);
+    editCanvas.addEventListener('pointercancel', finishStroke);
 
     toolButtons.forEach(btn => btn.addEventListener('click', () => {
       state.mode = btn.dataset.cutoutMode;
@@ -344,65 +513,61 @@
     zoom.addEventListener('input', updatePreviewScale);
     brush.addEventListener('input', () => {
       brushValue.value = brush.value + ' px';
-      brushCursor.style.width = Number(brush.value) + 'px';
-      brushCursor.style.height = Number(brush.value) + 'px';
+      for (const cursor of [brushCursor, mirrorCursor]) {
+        cursor.style.width = Number(brush.value) + 'px';
+        cursor.style.height = Number(brush.value) + 'px';
+      }
     });
-    if (typeof window !== 'undefined') window.addEventListener('resize', updatePreviewScale);
+    if (typeof window !== 'undefined') window.addEventListener('resize', () => { if (state.open) updatePreviewScale(); });
 
     undoButton.addEventListener('click', () => {
-      const rec = state.activeRecord;
-      if (!rec || !rec.strokes.length || state.drawing) return;
-      rec.redo.push(rec.strokes.pop());
+      const draft = activeDraft();
+      if (!draft || !draft.strokes.length || state.drawing) return;
+      draft.redo.push(draft.strokes.pop());
+      draft.dirty = true;
       repaintActive();
-      commitActive();
       updateHistoryButtons();
       setStatus('已撤销上一步涂抹。');
     });
 
     redoButton.addEventListener('click', () => {
-      const rec = state.activeRecord;
-      if (!rec || !rec.redo.length || state.drawing) return;
-      rec.strokes.push(rec.redo.pop());
+      const draft = activeDraft();
+      if (!draft || !draft.redo.length || state.drawing) return;
+      draft.strokes.push(draft.redo.pop());
+      draft.dirty = true;
       repaintActive();
-      commitActive();
       updateHistoryButtons();
       setStatus('已恢复上一步涂抹。');
     });
 
     resetButton.addEventListener('click', () => {
-      const rec = state.activeRecord;
-      if (!rec || (!rec.strokes.length && !rec.redo.length) || state.drawing) return;
-      rec.strokes.length = 0;
-      rec.redo.length = 0;
+      const draft = activeDraft();
+      if (!draft || (!draft.strokes.length && !draft.redo.length) || state.drawing) return;
+      draft.strokes.length = 0;
+      draft.redo.length = 0;
+      draft.dirty = true;
       repaintActive();
-      commitActive();
       updateHistoryButtons();
-      setStatus('已重置本张修边。');
+      setStatus('已重置本张修改，点击“确认使用微调图片”即可生效。');
     });
 
-    toggle.addEventListener('click', () => {
-      panel.hidden = !panel.hidden;
-      toggle.textContent = panel.hidden ? '手动微调抠图' : '收起手动微调';
-      toggle.setAttribute('aria-expanded', String(!panel.hidden));
-      if (!panel.hidden) update();
+    toggle.addEventListener('click', openModal);
+    closeBtn.addEventListener('click', () => closeModal(false));
+    cancelBtn.addEventListener('click', () => closeModal(false));
+    confirmBtn.addEventListener('click', () => closeModal(true));
+    dialog.addEventListener('cancel', event => {
+      event.preventDefault();
+      closeModal(false);
     });
 
     function reset() {
-      state.drawing = false;
-      state.stroke = null;
-      state.activeRecord = null;
-      state.entries = [];
-      panel.hidden = true;
-      toggle.textContent = '手动微调抠图';
-      toggle.setAttribute('aria-expanded', 'false');
+      if (state.open) closeModal(false);
       toggle.disabled = true;
-      canvas.width = canvas.height = 0;
-      updateHistoryButtons();
     }
 
     update();
-    return { update, registerPair, reset, busy: () => state.drawing };
+    return { update, registerPair, reset, busy: () => state.open || state.drawing };
   }
 
-  globalThis.HeartStarCutoutEditor = { paintSegment, mount };
+  globalThis.HeartStarCutoutEditor = { paintSegment, computeMirrorPosition, mount };
 })();

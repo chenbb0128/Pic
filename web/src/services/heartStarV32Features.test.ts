@@ -166,5 +166,10 @@ describe('heart-star v3.2 integrated features', () => {
     scope.HeartStarCutoutEditor.paintSegment(fakeCtx, 100, 100, {}, 'restore', [{ x: 10, y: 10 }], 12)
     scope.HeartStarCutoutEditor.paintSegment(fakeCtx, 100, 100, {}, 'revert', [{ x: 10, y: 10 }], 12)
     expect(ops).toEqual(['stroke:destination-out', 'draw:source-over', 'draw:copy'])
+
+    const mirrored = scope.HeartStarCutoutEditor.computeMirrorPosition(0.25, 0.75, 400, 300)
+    expect(mirrored).toEqual({ u: 0.25, v: 0.75, leftPx: 100, topPx: 225 })
+    const clamped = scope.HeartStarCutoutEditor.computeMirrorPosition(-0.2, 1.4, 400, 300)
+    expect(clamped).toEqual({ u: 0, v: 1, leftPx: 0, topPx: 300 })
   })
 })
