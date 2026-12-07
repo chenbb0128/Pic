@@ -12,7 +12,12 @@ import {
   type SlotTransformOverride,
 } from '../domain/facePack/types'
 import { computeSlotFacePlacement } from './faceAnchor'
-import { applyLowerChinOvalMask, applySoftOvalMask } from './facePackMask'
+import {
+  applyHatBeardEarPreservingMask,
+  applyLowerChinOvalMask,
+  applySoftOvalMask,
+  applyTopHatEarPreservingMask,
+} from './facePackMask'
 import { getLitPortraitSource } from './portraitLighting'
 import { imageHasTransparentBackground } from './faceCutoutClient'
 import { canvasPng, tiledCanvasPng, type LocalImage } from './studioImage'
@@ -22,6 +27,7 @@ import { drawPreviewWatermark, type PreviewWatermark } from './studioWatermark'
 export interface SlotPhotoEntry {
   photo: LocalImage
   anchor: FaceAnchor
+  initialAnchor?: FaceAnchor
 }
 
 export interface PixelRect {
@@ -42,6 +48,7 @@ export interface RenderFacePackOptions {
   lightingStrength?: number
   innerShadowEnabled?: boolean
   cheekStickersEnabled?: boolean
+  blushStrength?: number
   numberingEnabled?: boolean
   footerText?: string
   previewMode?: boolean
@@ -71,8 +78,8 @@ export function computeSheetContentRect(
   const contentWidth = (paper.widthMm / totalPaper.widthMm) * canvasWidth
   const contentHeight = (paper.heightMm / totalPaper.heightMm) * canvasHeight
 
-  const marginX = contentWidth * 0.015
-  const marginY = contentHeight * 0.015
+  const marginX = contentWidth * 0.012
+  const marginY = contentHeight * 0.012
   const usableW = Math.max(1, contentWidth - marginX * 2)
   const usableH = Math.max(1, contentHeight - marginY * 2)
 
@@ -106,7 +113,7 @@ export function computeSlotPixelRect(slot: FacePackSlot, contentRect: PixelRect)
 
 /**
  * Hit-tests canvas pixel coordinates against all slots in the pack.
- * Tests face slots first so decorative neighbors with wide transparent corners don't steal clicks.
+ * Tests face slots first so decorative items don't steal clicks.
  */
 export function hitTestFacePackSlot(
   x: number,
@@ -137,7 +144,30 @@ export function hitTestFacePackSlot(
   return null
 }
 
-function drawInnerHoleShadow(
+/**
+ * Casts a true 3D contact shadow from the headwear's own alpha contour onto ONLY the underlying
+ * baby face/hair pixels (`source-atop`), leaving the outer transparent background 100% untouched!
+ */
+function drawPropContactShadowOnFace(
+  ctx: CanvasRenderingContext2D,
+  propSource: HTMLImageElement | HTMLCanvasElement,
+  bufW: number,
+  bufH: number,
+  intensity: number,
+): void {
+  if (intensity <= 0) return
+  ctx.save()
+  ctx.globalCompositeOperation = 'source-atop'
+  const alpha = Math.min(0.65, 0.82 * intensity)
+  ctx.shadowColor = `rgba(18, 9, 5, ${alpha.toFixed(3)})`
+  ctx.shadowBlur = Math.max(2.5, bufW * 0.034)
+  ctx.shadowOffsetX = 0
+  ctx.shadowOffsetY = Math.max(1.2, bufH * 0.014)
+  ctx.drawImage(propSource, 0, 0, bufW, bufH)
+  ctx.restore()
+}
+
+function drawInnerHoleVignette(
   ctx: CanvasRenderingContext2D,
   slotW: number,
   slotH: number,
@@ -150,35 +180,83 @@ function drawInnerHoleShadow(
   const rx = Math.max(4, (win.w * slotW) / 2)
   const ry = Math.max(4, (win.h * slotH) / 2)
   ctx.save()
+  ctx.globalCompositeOperation = 'source-atop'
   ctx.translate(cx, cy)
   ctx.scale(rx, ry)
-  const grad = ctx.createRadialGradient(0, -0.04, 0.72, 0, 0, 1.06)
-  grad.addColorStop(0, 'rgba(30, 18, 12, 0)')
-  grad.addColorStop(0.76, `rgba(30, 18, 12, ${(0.08 * intensity).toFixed(3)})`)
-  grad.addColorStop(1, `rgba(25, 14, 10, ${(0.32 * intensity).toFixed(3)})`)
+  const grad = ctx.createRadialGradient(0, 0.04, 0.68, 0, 0, 1.05)
+  grad.addColorStop(0, 'rgba(28, 14, 10, 0)')
+  grad.addColorStop(0.78, `rgba(28, 14, 10, ${(0.06 * intensity).toFixed(3)})`)
+  grad.addColorStop(1, `rgba(22, 10, 6, ${(0.24 * intensity).toFixed(3)})`)
   ctx.fillStyle = grad
   ctx.beginPath()
-  ctx.arc(0, 0, 1.06, 0, Math.PI * 2)
+  ctx.arc(0, 0, 1.05, 0, Math.PI * 2)
   ctx.fill()
+  ctx.restore()
+}
+
+function drawRosyCheekBlush(
+  ctx: CanvasRenderingContext2D,
+  bufW: number,
+  bufH: number,
+  win: { cx: number; cy: number; w: number; h: number },
+  alpha: number,
+): void {
+  if (alpha <= 0.005) return
+  const cy = (win.cy + win.h * 0.09) * bufH
+  const rx = Math.max(4, win.w * bufW * 0.145)
+  const ry = Math.max(3, win.h * bufH * 0.105)
+  const leftX = (win.cx - win.w * 0.255) * bufW
+  const rightX = (win.cx + win.w * 0.255) * bufW
+
+  ctx.save()
+  ctx.globalCompositeOperation = 'source-atop'
+  for (const cx of [leftX, rightX]) {
+    ctx.save()
+    ctx.translate(cx, cy)
+    ctx.scale(rx, ry)
+    const grad = ctx.createRadialGradient(0, 0, 0.05, 0, 0, 1)
+    grad.addColorStop(0, `rgba(255, 112, 136, ${alpha.toFixed(3)})`)
+    grad.addColorStop(0.55, `rgba(255, 128, 148, ${(alpha * 0.5).toFixed(3)})`)
+    grad.addColorStop(1, 'rgba(255, 128, 148, 0)')
+    ctx.fillStyle = grad
+    ctx.beginPath()
+    ctx.arc(0, 0, 1, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.restore()
+  }
   ctx.restore()
 }
 
 function drawCheekSnowflake(ctx: CanvasRenderingContext2D, x: number, y: number, r: number): void {
   ctx.save()
   ctx.translate(x, y)
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)'
-  ctx.lineWidth = Math.max(1.2, r * 0.22)
+  // Soft pink halo behind snowflake matching reference image
+  const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, r * 1.65)
+  halo.addColorStop(0, 'rgba(255, 148, 172, 0.42)')
+  halo.addColorStop(1, 'rgba(255, 148, 172, 0)')
+  ctx.fillStyle = halo
+  ctx.beginPath()
+  ctx.arc(0, 0, r * 1.65, 0, Math.PI * 2)
+  ctx.fill()
+
+  ctx.strokeStyle = 'rgba(255, 245, 248, 0.95)'
+  ctx.lineWidth = Math.max(1.1, r * 0.2)
   ctx.lineCap = 'round'
   for (let i = 0; i < 6; i++) {
     ctx.rotate(Math.PI / 3)
     ctx.beginPath()
     ctx.moveTo(0, 0)
     ctx.lineTo(0, -r)
+    // Tiny crystal branches
+    ctx.moveTo(0, -r * 0.58)
+    ctx.lineTo(-r * 0.24, -r * 0.8)
+    ctx.moveTo(0, -r * 0.58)
+    ctx.lineTo(r * 0.24, -r * 0.8)
     ctx.stroke()
   }
-  ctx.fillStyle = '#fda4af'
+  ctx.fillStyle = '#fbcfe8'
   ctx.beginPath()
-  ctx.arc(0, 0, r * 0.28, 0, Math.PI * 2)
+  ctx.arc(0, 0, r * 0.22, 0, Math.PI * 2)
   ctx.fill()
   ctx.restore()
 }
@@ -216,6 +294,7 @@ function renderSingleSlotToBuffer(
   lightingStrength: number,
   innerShadowEnabled: boolean,
   cheekStickersEnabled: boolean,
+  blushStrength: number,
   previewMode: boolean,
 ): HTMLCanvasElement {
   const buffer = document.createElement('canvas')
@@ -235,8 +314,52 @@ function renderSingleSlotToBuffer(
 
   const effectiveWindow = slot.kind === 'full-hood' && asset?.detectedHole ? asset.detectedHole : slot.faceWindow
 
-  // Layer 1: Face photo transformed into slot face window + anti-leak clip mask
+  // Layer 1: Dark interior hood/hair backing + Face photo + Ear-preserving anti-leak mask
   if (entry) {
+    const hasAlpha = imageHasTransparentBackground(entry.photo.image)
+
+    // Dark interior backing inside enclosed hoods (`full-hood`), upper curly arch of `open-hood`,
+    // and right beneath the arched white fur brim of `top-hat` / `hat-beard` so cutout heads never
+    // show tiny white/checkerboard gaps at the upper temples when printed on white transfer paper.
+    if (hasAlpha) {
+      bctx.save()
+      bctx.fillStyle = '#1b1311'
+      bctx.beginPath()
+      if (slot.kind === 'open-hood') {
+        bctx.ellipse(
+          effectiveWindow.cx * bufW,
+          (effectiveWindow.cy - effectiveWindow.h * 0.08) * bufH,
+          effectiveWindow.w * bufW * 0.62,
+          effectiveWindow.h * bufH * 0.44,
+          0,
+          0,
+          Math.PI * 2,
+        )
+      } else if (slot.kind === 'top-hat' || slot.kind === 'hat-beard') {
+        bctx.ellipse(
+          effectiveWindow.cx * bufW,
+          (effectiveWindow.cy - effectiveWindow.h * 0.22) * bufH,
+          effectiveWindow.w * bufW * 0.51,
+          effectiveWindow.h * bufH * 0.26,
+          0,
+          0,
+          Math.PI * 2,
+        )
+      } else {
+        bctx.ellipse(
+          effectiveWindow.cx * bufW,
+          effectiveWindow.cy * bufH,
+          effectiveWindow.w * bufW * 0.56,
+          effectiveWindow.h * bufH * 0.56,
+          0,
+          0,
+          Math.PI * 2,
+        )
+      }
+      bctx.fill()
+      bctx.restore()
+    }
+
     const litSource = getLitPortraitSource(entry.photo.image, lightingStrength)
     const placement = computeSlotFacePlacement(
       { width: entry.photo.width, height: entry.photo.height },
@@ -255,9 +378,7 @@ function renderSingleSlotToBuffer(
     bctx.drawImage(litSource, -placement.anchorSrcX, -placement.anchorSrcY)
     bctx.restore()
 
-    const hasAlpha = imageHasTransparentBackground(entry.photo.image)
-
-    // Anti-leak masking by headwear type
+    // Anti-leak masking by headwear type (preserving real baby ears on open/hat styles!)
     if (slot.kind === 'full-hood') {
       if (asset?.clipMaskCanvas) {
         bctx.save()
@@ -275,7 +396,6 @@ function renderSingleSlotToBuffer(
         )
       }
     } else if (slot.kind === 'open-hood') {
-      // Top/left/right guarded by open-arch flood-fill mask; lower chin rounded when photo is opaque.
       if (asset?.clipMaskCanvas) {
         bctx.save()
         bctx.globalCompositeOperation = 'destination-in'
@@ -289,55 +409,88 @@ function renderSingleSlotToBuffer(
           bufH,
           effectiveWindow.cx * bufW,
           effectiveWindow.cy * bufH,
-          effectiveWindow.w * bufW * 0.56,
+          effectiveWindow.w * bufW * 0.58,
           effectiveWindow.h * bufH * 0.56,
           0.76,
           0.12,
         )
       }
     } else if (slot.kind === 'hat-beard') {
-      if (!hasAlpha) {
+      if (hasAlpha) {
+        applyHatBeardEarPreservingMask(
+          bctx,
+          bufW,
+          bufH,
+          effectiveWindow.cx * bufW,
+          effectiveWindow.cy * bufH,
+          effectiveWindow.w * bufW * 0.54,
+          effectiveWindow.h * bufH * 0.58,
+        )
+      } else {
         applySoftOvalMask(
           bctx,
           effectiveWindow.cx * bufW,
           effectiveWindow.cy * bufH,
-          effectiveWindow.w * bufW * 0.55,
+          effectiveWindow.w * bufW * 0.56,
           effectiveWindow.h * bufH * 0.59,
           0.12,
         )
       }
     } else if (slot.kind === 'top-hat') {
-      if (!hasAlpha) {
+      if (hasAlpha) {
+        applyTopHatEarPreservingMask(
+          bctx,
+          bufW,
+          bufH,
+          effectiveWindow.cx * bufW,
+          effectiveWindow.cy * bufH,
+          effectiveWindow.w * bufW * 0.52,
+          effectiveWindow.h * bufH * 0.54,
+        )
+      } else {
         applySoftOvalMask(
           bctx,
           effectiveWindow.cx * bufW,
           effectiveWindow.cy * bufH,
-          effectiveWindow.w * bufW * 0.54,
+          effectiveWindow.w * bufW * 0.55,
           effectiveWindow.h * bufH * 0.55,
           0.12,
         )
       }
     }
 
-    // Layer 2: Soft inner plush shadow around enclosed face hole for realistic depth
-    if (innerShadowEnabled && slot.kind === 'full-hood' && slot.innerShadow > 0) {
-      drawInnerHoleShadow(bctx, bufW, bufH, effectiveWindow, slot.innerShadow)
+    // Optional soft rosy baby cheek blush (extra festive glow on snowflake beard slot)
+    const baseBlush = Math.max(0, Math.min(100, blushStrength)) / 100
+    const slotBlushAlpha =
+      slot.cheekOverlay === 'snowflakes' && cheekStickersEnabled
+        ? Math.max(0.22, baseBlush * 0.34)
+        : baseBlush * 0.2
+    drawRosyCheekBlush(bctx, bufW, bufH, effectiveWindow, slotBlushAlpha)
+
+    // Layer 2: True 3D contact shadow cast from the headwear rim onto bangs & cheeks!
+    if (innerShadowEnabled && slot.innerShadow > 0) {
+      if (asset) {
+        drawPropContactShadowOnFace(bctx, asset.source, bufW, bufH, slot.innerShadow)
+      }
+      if (slot.kind === 'full-hood') {
+        drawInnerHoleVignette(bctx, bufW, bufH, effectiveWindow, slot.innerShadow)
+      }
     }
   } else if (previewMode) {
     drawSlotPlaceholderGuide(bctx, bufW, bufH, effectiveWindow)
   }
 
-  // Layer 3: Headwear foreground prop PNG on top
+  // Layer 3: High-res 2x headwear foreground prop PNG on top
   if (asset) {
     bctx.drawImage(asset.source, 0, 0, bufW, bufH)
   }
 
-  // Layer 4: Optional delicate cheek snowflake stickers (matching sample reference sheet)
+  // Layer 4: Delicate crystal cheek snowflake stickers on `r3c2-santa-beard-snow`
   if (entry && cheekStickersEnabled && slot.cheekOverlay === 'snowflakes' && asset && !asset.isPlaceholder) {
-    const r = Math.max(2.5, Math.min(bufW, bufH) * 0.024)
-    const cy = (effectiveWindow.cy + effectiveWindow.h * 0.14) * bufH
-    drawCheekSnowflake(bctx, (effectiveWindow.cx - effectiveWindow.w * 0.25) * bufW, cy, r)
-    drawCheekSnowflake(bctx, (effectiveWindow.cx + effectiveWindow.w * 0.25) * bufW, cy, r)
+    const r = Math.max(2.6, Math.min(bufW, bufH) * 0.024)
+    const cy = (effectiveWindow.cy + effectiveWindow.h * 0.13) * bufH
+    drawCheekSnowflake(bctx, (effectiveWindow.cx - effectiveWindow.w * 0.255) * bufW, cy, r)
+    drawCheekSnowflake(bctx, (effectiveWindow.cx + effectiveWindow.w * 0.255) * bufW, cy, r)
   }
 
   return buffer
@@ -364,6 +517,7 @@ export function renderFacePackSheet(
     lightingStrength = 15,
     innerShadowEnabled = true,
     cheekStickersEnabled = true,
+    blushStrength = 30,
     numberingEnabled = false,
     footerText = '',
     previewMode = false,
@@ -405,6 +559,7 @@ export function renderFacePackSheet(
       lightingStrength,
       innerShadowEnabled,
       cheekStickersEnabled,
+      blushStrength,
       previewMode,
     )
     context.drawImage(buffer, rect.x, rect.y, rect.w, rect.h)
@@ -412,7 +567,6 @@ export function renderFacePackSheet(
     buffer.height = 0
   }
 
-  // Interactive preview overlays drawn after all slots so frames sit cleanly on top
   if (previewMode) {
     for (const slot of pack.slots) {
       const rect = computeSlotPixelRect(slot, contentRect)

@@ -80,15 +80,18 @@ const customAssetUrls = reactive<Record<string, string | undefined>>({})
 
 const globalAdjust = reactive<GlobalFaceAdjust>(defaultGlobalFaceAdjust())
 const lightingStrength = ref(DEFAULT_PORTRAIT_LIGHTING)
+const blushStrength = ref(30)
 const innerShadowEnabled = ref(true)
 const cheekStickersEnabled = ref(true)
 const previewBackdrop = ref<'dark' | 'checker' | 'white'>('dark')
 const watermarkEnabled = ref(false)
 const watermarkText = ref('仅供确认 · 禁止盗用')
 
-const selectedSlotId = ref<string | null>(pack.slots[1]?.id ?? null)
+const selectedSlotId = ref<string | null>(null)
 const hoveredSlotId = ref<string | null>(null)
 const draggingDropSlotId = ref<string | null>(null)
+const pageDragActive = ref(false)
+const sidebarDropHover = ref(false)
 
 const statusMessage = ref('')
 const errorMessage = ref('')
@@ -218,6 +221,7 @@ function drawPreviewNow(): void {
     globalAdjust,
     slotOverrides,
     lightingStrength: lightingStrength.value,
+    blushStrength: blushStrength.value,
     innerShadowEnabled: innerShadowEnabled.value,
     cheekStickersEnabled: cheekStickersEnabled.value,
     numberingEnabled: numberingEnabled.value,
@@ -243,6 +247,7 @@ watch(
     assetsReady,
     primaryEntry,
     lightingStrength,
+    blushStrength,
     innerShadowEnabled,
     cheekStickersEnabled,
     watermarkEnabled,
@@ -270,7 +275,7 @@ async function createPhotoEntry(file: File): Promise<SlotPhotoEntry> {
   const photo: LocalImage = await loadLocalImage(file)
   trackUrl(photo.url)
   const anchor = await detectFaceAnchor(photo.image)
-  return { photo, anchor }
+  return { photo, anchor: { ...anchor }, initialAnchor: { ...anchor } }
 }
 
 async function applyPrimaryFile(file: File): Promise<void> {
@@ -307,10 +312,7 @@ async function onPrimaryFileChange(event: Event): Promise<void> {
   if (file) await applyPrimaryFile(file)
 }
 
-async function onBatchFilesChange(event: Event): Promise<void> {
-  const input = event.target as HTMLInputElement
-  const files = Array.from(input.files ?? [])
-  input.value = ''
+async function applyBatchFiles(files: File[]): Promise<void> {
   if (!files.length) return
   errorMessage.value = ''
   statusMessage.value = `正在批量导入 ${files.length} 张表情照片…`
@@ -321,7 +323,11 @@ async function onBatchFilesChange(event: Event): Promise<void> {
     }
     if (!primaryOriginalEntry.value && entries[0]) {
       primaryFile.value = files[0] ?? null
-      primaryOriginalEntry.value = entries[0]
+      primaryOriginalEntry.value = {
+        photo: entries[0].photo,
+        anchor: { ...entries[0].anchor },
+        initialAnchor: { ...(entries[0].initialAnchor ?? entries[0].anchor) },
+      }
     }
     const faceSlots = pack.slots.filter((slot) => slot.kind !== 'decor')
     faceSlots.forEach((slot, index) => {
@@ -329,6 +335,7 @@ async function onBatchFilesChange(event: Event): Promise<void> {
       slotEntries[slot.id] = {
         photo: picked.photo,
         anchor: { ...picked.anchor },
+        initialAnchor: { ...(picked.initialAnchor ?? picked.anchor) },
       }
     })
     statusMessage.value = `已将 ${files.length} 张表情照片循环填入 ${faceSlots.length} 个头套。`
@@ -337,6 +344,13 @@ async function onBatchFilesChange(event: Event): Promise<void> {
     errorMessage.value = cause instanceof Error ? cause.message : '批量导入照片失败。'
     statusMessage.value = ''
   }
+}
+
+async function onBatchFilesChange(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement
+  const files = Array.from(input.files ?? [])
+  input.value = ''
+  if (files.length) await applyBatchFiles(files)
 }
 
 async function setSlotCustomPhoto(slotId: string, file: File): Promise<void> {
@@ -435,7 +449,7 @@ async function runPrimaryCutout(): Promise<void> {
     const cutoutImage = await requestFaceCutout(primaryFile.value)
     trackUrl(cutoutImage.url)
     const anchor = await detectFaceAnchor(cutoutImage.image)
-    primaryCutoutEntry.value = { photo: cutoutImage, anchor }
+    primaryCutoutEntry.value = { photo: cutoutImage, anchor: { ...anchor }, initialAnchor: { ...anchor } }
     useCutoutPrimary.value = true
     statusMessage.value = 'AI 抠人头去底完成！顶帽款和胡子款边缘更自然。'
     scheduleRender()
@@ -643,8 +657,76 @@ function onCanvasWheel(event: WheelEvent): void {
   scheduleRender()
 }
 
-function onCanvasDragOver(event: DragEvent): void {
+function onPageDragOver(event: DragEvent): void {
+  if (!event.dataTransfer?.types?.includes('Files')) return
   event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+  pageDragActive.value = true
+}
+
+function onPageDragLeave(event: DragEvent): void {
+  const current = event.currentTarget as HTMLElement | null
+  const related = event.relatedTarget as Node | null
+  if (current && related && current.contains(related)) return
+  pageDragActive.value = false
+  sidebarDropHover.value = false
+  draggingDropSlotId.value = null
+}
+
+async function onPageDrop(event: DragEvent): Promise<void> {
+  event.preventDefault()
+  pageDragActive.value = false
+  sidebarDropHover.value = false
+  draggingDropSlotId.value = null
+  const files = Array.from(event.dataTransfer?.files ?? []).filter((f) =>
+    ['image/png', 'image/jpeg', 'image/webp'].includes(f.type),
+  )
+  if (!files.length) {
+    if (event.dataTransfer?.files?.length) {
+      errorMessage.value = '请拖入 PNG、JPG 或 WebP 格式的照片。'
+    }
+    return
+  }
+  if (files.length > 1) {
+    await applyBatchFiles(files)
+  } else {
+    await applyPrimaryFile(files[0]!)
+  }
+}
+
+async function onSidebarDrop(event: DragEvent): Promise<void> {
+  event.preventDefault()
+  event.stopPropagation()
+  pageDragActive.value = false
+  sidebarDropHover.value = false
+  draggingDropSlotId.value = null
+  const files = Array.from(event.dataTransfer?.files ?? []).filter((f) =>
+    ['image/png', 'image/jpeg', 'image/webp'].includes(f.type),
+  )
+  if (!files.length) {
+    if (event.dataTransfer?.files?.length) {
+      errorMessage.value = '请拖入 PNG、JPG 或 WebP 格式的照片。'
+    }
+    return
+  }
+  if (files.length > 1) {
+    await applyBatchFiles(files)
+  } else {
+    await applyPrimaryFile(files[0]!)
+  }
+}
+
+function onCanvasDragOver(event: DragEvent): void {
+  if (!event.dataTransfer?.types?.includes('Files')) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy'
+  pageDragActive.value = true
+  // Only highlight individual slot drop target when a primary photo is ALREADY loaded;
+  // when empty, dropping anywhere on the canvas sets the primary photo for all 11 slots!
+  if (!primaryEntry.value) {
+    draggingDropSlotId.value = null
+    return
+  }
   const canvas = previewCanvas.value
   const pt = canvasPointFromEvent(event)
   if (!canvas || !pt) return
@@ -666,11 +748,28 @@ function onCanvasDragLeave(): void {
 
 async function onCanvasDrop(event: DragEvent): Promise<void> {
   event.preventDefault()
+  event.stopPropagation()
   const targetSlotId = draggingDropSlotId.value
+  pageDragActive.value = false
+  sidebarDropHover.value = false
   draggingDropSlotId.value = null
-  const file = event.dataTransfer?.files?.[0]
-  if (!file) return
-  if (targetSlotId) {
+  const files = Array.from(event.dataTransfer?.files ?? []).filter((f) =>
+    ['image/png', 'image/jpeg', 'image/webp'].includes(f.type),
+  )
+  if (!files.length) {
+    if (event.dataTransfer?.files?.length) {
+      errorMessage.value = '请拖入 PNG、JPG 或 WebP 格式的照片。'
+    }
+    return
+  }
+  if (files.length > 1) {
+    await applyBatchFiles(files)
+    return
+  }
+  const file = files[0]!
+  // First photo dropped onto canvas always fills all 11 slots as primary photo;
+  // subsequent single-file drops onto a specific face slot replace only that slot.
+  if (primaryEntry.value && targetSlotId) {
     await setSlotCustomPhoto(targetSlotId, file)
   } else {
     await applyPrimaryFile(file)
@@ -678,25 +777,86 @@ async function onCanvasDrop(event: DragEvent): Promise<void> {
 }
 
 // ---- Reset Helpers ----
+function resetPrimaryAnchor(): void {
+  const entry = primaryEntry.value
+  if (!entry) return
+  const base = entry.initialAnchor ?? defaultFaceAnchor()
+  entry.anchor = { ...base }
+  statusMessage.value = '已恢复主图自动识别的五官红框与角度。'
+  scheduleRender()
+}
+
 function resetGlobalAdjust(): void {
   Object.assign(globalAdjust, defaultGlobalFaceAdjust())
   lightingStrength.value = DEFAULT_PORTRAIT_LIGHTING
-  statusMessage.value = '已恢复全局缩放、位置与默认 15% 补光。'
+  blushStrength.value = 30
+  innerShadowEnabled.value = true
+  cheekStickersEnabled.value = true
+  statusMessage.value = '已恢复全局缩放、位置、默认补光与嫩粉腮红。'
   scheduleRender()
 }
 
 function resetSelectedSlotOverride(): void {
   if (!selectedSlotId.value) return
   slotOverrides[selectedSlotId.value] = defaultSlotOverride()
+  statusMessage.value = '已复位当前选中头套的位置与缩放。'
   scheduleRender()
 }
 
 function resetAllOverrides(): void {
+  // 1. Restore primary photo anchor (both original & cutout) back to initial auto-detected anchor
+  if (primaryOriginalEntry.value?.initialAnchor) {
+    primaryOriginalEntry.value.anchor = { ...primaryOriginalEntry.value.initialAnchor }
+  }
+  if (primaryCutoutEntry.value?.initialAnchor) {
+    primaryCutoutEntry.value.anchor = { ...primaryCutoutEntry.value.initialAnchor }
+  }
+  // 2. Restore global sliders & toggles
   Object.assign(globalAdjust, defaultGlobalFaceAdjust())
+  lightingStrength.value = DEFAULT_PORTRAIT_LIGHTING
+  blushStrength.value = 30
+  innerShadowEnabled.value = true
+  cheekStickersEnabled.value = true
+  watermarkEnabled.value = false
+  // 3. Clear all per-slot position/scale/rotation overrides AND per-slot photo overrides
   for (const slot of pack.slots) {
     slotOverrides[slot.id] = defaultSlotOverride()
+    delete slotEntries[slot.id]
   }
-  statusMessage.value = '已重置所有全局与单个头套位置微调。'
+  selectedSlotId.value = null
+  errorMessage.value = ''
+  statusMessage.value = '已全部复位：五官红框、全局参数、单格微调与独立换图均已恢复初始状态。'
+  scheduleRender()
+}
+
+async function clearAllPhotosAndReset(): Promise<void> {
+  releaseUrl(primaryOriginalEntry.value?.photo.url)
+  releaseUrl(primaryCutoutEntry.value?.photo.url)
+  primaryFile.value = null
+  primaryOriginalEntry.value = null
+  primaryCutoutEntry.value = null
+  useCutoutPrimary.value = false
+
+  for (const slot of pack.slots) {
+    delete slotEntries[slot.id]
+    slotOverrides[slot.id] = defaultSlotOverride()
+    if (customAssetUrls[slot.id]) {
+      const prevUrl = customAssetUrls[slot.id]
+      delete customAssetUrls[slot.id]
+      clearCustomSlotAssetCache(slot.id)
+      slotAssets[slot.id] = await resolveSlotAsset(slot)
+      releaseUrl(prevUrl)
+    }
+  }
+  Object.assign(globalAdjust, defaultGlobalFaceAdjust())
+  lightingStrength.value = DEFAULT_PORTRAIT_LIGHTING
+  blushStrength.value = 30
+  innerShadowEnabled.value = true
+  cheekStickersEnabled.value = true
+  watermarkEnabled.value = false
+  selectedSlotId.value = null
+  errorMessage.value = ''
+  statusMessage.value = '已清空照片并恢复全部初始设置，可直接拖入新照片。'
   scheduleRender()
 }
 
@@ -721,6 +881,7 @@ async function handleExport(): Promise<void> {
       globalAdjust,
       slotOverrides,
       lightingStrength: lightingStrength.value,
+      blushStrength: blushStrength.value,
       innerShadowEnabled: innerShadowEnabled.value,
       cheekStickersEnabled: cheekStickersEnabled.value,
       numberingEnabled: numberingEnabled.value,
@@ -817,7 +978,24 @@ const kindLabelMap: Record<FacePackSlot['kind'], string> = {
   </section>
 
   <!-- Main Face-Pack Studio -->
-  <section v-else class="flex min-h-0 w-full min-w-0 flex-1 flex-col bg-slate-100 lg:flex-row lg:overflow-hidden">
+  <section
+    v-else
+    class="relative flex min-h-0 w-full min-w-0 flex-1 flex-col bg-slate-100 lg:flex-row lg:overflow-hidden"
+    @dragover="onPageDragOver"
+    @dragleave="onPageDragLeave"
+    @drop="onPageDrop"
+  >
+    <!-- Global Drag-and-Drop Hint Banner -->
+    <div
+      v-if="pageDragActive"
+      class="pointer-events-none fixed inset-x-0 top-16 z-50 mx-auto w-fit rounded-full bg-rose-600 px-5 py-2 text-xs font-bold text-white shadow-lg ring-4 ring-rose-200/80"
+    >
+      {{
+        draggingDropSlotId
+          ? '松手单独替换当前指向的头套表情（拖到左侧面板可换主图）'
+          : '松手直接导入主图（一次拖入多张可批量循环填满 11 格）'
+      }}
+    </div>
     <!-- Left Control Sidebar -->
     <aside class="flex w-full shrink-0 flex-col gap-3 overflow-y-auto border-b border-slate-200 bg-white p-4 lg:w-[372px] lg:border-b-0 lg:border-r">
       <div class="flex items-start justify-between gap-2">
@@ -866,17 +1044,40 @@ const kindLabelMap: Record<FacePackSlot['kind'], string> = {
         <input ref="slotPhotoInput" type="file" accept="image/png,image/jpeg,image/webp" class="hidden" @change="onSlotPhotoChange" />
         <input ref="slotAssetInput" type="file" accept="image/png,image/webp" class="hidden" @change="onSlotAssetChange" />
 
-        <div class="mt-2.5 grid grid-cols-2 gap-2">
+        <!-- Direct Drag-and-Drop Zone -->
+        <div
+          role="button"
+          tabindex="0"
+          class="mt-2.5 flex min-h-[72px] cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-3 py-2.5 text-center transition"
+          :class="
+            sidebarDropHover
+              ? 'border-rose-500 bg-rose-50 text-rose-700'
+              : 'border-rose-300 bg-white text-slate-700 hover:border-rose-500 hover:bg-rose-50/50'
+          "
+          @click="primaryInput?.click()"
+          @keydown.enter.prevent="primaryInput?.click()"
+          @keydown.space.prevent="primaryInput?.click()"
+          @dragover.prevent="sidebarDropHover = true"
+          @dragleave="sidebarDropHover = false"
+          @drop="onSidebarDrop"
+        >
+          <span class="text-xs font-bold text-rose-600">
+            {{ primaryEntry ? '点击更换主图 · 或直接将照片拖入此处' : '点击选择 · 或直接将宝宝照片拖入页面任意位置' }}
+          </span>
+          <span class="mt-0.5 text-[11px] text-slate-500">支持 PNG / JPG / WebP；一次拖入多张自动批量循环填图</span>
+        </div>
+
+        <div class="mt-2 grid grid-cols-2 gap-2">
           <button
             type="button"
-            class="min-h-10 rounded-xl bg-rose-600 px-3 text-xs font-bold text-white shadow-sm hover:bg-rose-700"
+            class="min-h-9 rounded-xl bg-rose-600 px-3 text-xs font-bold text-white shadow-sm hover:bg-rose-700"
             @click="primaryInput?.click()"
           >
             {{ primaryEntry ? '更换主图人脸' : '上传主图人脸' }}
           </button>
           <button
             type="button"
-            class="min-h-10 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            class="min-h-9 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
             @click="batchInput?.click()"
           >
             批量导入多表情
@@ -906,11 +1107,20 @@ const kindLabelMap: Record<FacePackSlot['kind'], string> = {
 
         <!-- Primary Face Anchor Calibrator -->
         <div v-if="primaryEntry" class="mt-3">
-          <div class="mb-1.5 flex items-center justify-between text-[11px] text-slate-600">
+          <div class="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-600">
             <span>拖动红框对齐脸部，11 个头套同步对齐</span>
-            <span class="font-mono text-[10px] text-slate-400">
-              {{ Math.round(currentAnchor().cx * 100) }}%, {{ Math.round(currentAnchor().cy * 100) }}%
-            </span>
+            <div class="flex shrink-0 items-center gap-2">
+              <span class="font-mono text-[10px] text-slate-400">
+                {{ Math.round(currentAnchor().cx * 100) }}%, {{ Math.round(currentAnchor().cy * 100) }}%
+              </span>
+              <button
+                type="button"
+                class="font-semibold text-rose-600 hover:underline"
+                @click="resetPrimaryAnchor"
+              >
+                复位红框
+              </button>
+            </div>
           </div>
           <div
             ref="calibratorBox"
@@ -1003,18 +1213,27 @@ const kindLabelMap: Record<FacePackSlot['kind'], string> = {
             </label>
           </div>
 
-          <label class="block">
-            <span class="flex items-center justify-between text-[11px] text-slate-600">
-              <span>人像自然补光（提亮肤色）</span>
-              <span class="font-mono text-slate-800">{{ lightingStrength }}%</span>
-            </span>
-            <input v-model.number="lightingStrength" type="range" min="0" max="200" step="5" class="mt-1 w-full accent-amber-500" />
-          </label>
+          <div class="grid grid-cols-2 gap-2.5">
+            <label class="block">
+              <span class="flex items-center justify-between text-[11px] text-slate-600">
+                <span>自然补光</span>
+                <span class="font-mono text-slate-800">{{ lightingStrength }}%</span>
+              </span>
+              <input v-model.number="lightingStrength" type="range" min="0" max="200" step="5" class="mt-1 w-full accent-amber-500" />
+            </label>
+            <label class="block">
+              <span class="flex items-center justify-between text-[11px] text-slate-600">
+                <span>嫩粉腮红</span>
+                <span class="font-mono text-slate-800">{{ blushStrength }}%</span>
+              </span>
+              <input v-model.number="blushStrength" type="range" min="0" max="100" step="5" class="mt-1 w-full accent-pink-500" />
+            </label>
+          </div>
 
           <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-0.5 text-xs text-slate-700">
             <label class="inline-flex cursor-pointer items-center gap-1.5">
               <input v-model="innerShadowEnabled" type="checkbox" class="rounded accent-rose-600" />
-              <span>头套内阴影</span>
+              <span>帽檐立体投影</span>
             </label>
             <label class="inline-flex cursor-pointer items-center gap-1.5">
               <input v-model="cheekStickersEnabled" type="checkbox" class="rounded accent-rose-600" />
@@ -1037,6 +1256,7 @@ const kindLabelMap: Record<FacePackSlot['kind'], string> = {
             aria-label="选择头套槽位"
             class="max-w-[185px] rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800"
           >
+            <option :value="null">点击画布选择头套…</option>
             <option v-for="slot in pack.slots" :key="slot.id" :value="slot.id">
               R{{ slot.row }}C{{ slot.col }} · {{ slot.label }}
             </option>
@@ -1257,10 +1477,18 @@ const kindLabelMap: Record<FacePackSlot['kind'], string> = {
           </div>
           <button
             type="button"
-            class="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+            class="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
             @click="resetAllOverrides"
           >
-            全部复位
+            ↺ 全部复位
+          </button>
+          <button
+            v-if="primaryEntry || customPhotoSlotCount > 0 || customAssetCount > 0"
+            type="button"
+            class="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+            @click="clearAllPhotosAndReset"
+          >
+            清空照片
           </button>
         </div>
       </div>

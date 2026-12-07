@@ -828,8 +828,8 @@ function analyzeSourceForSlot(
   if (slot.kind !== 'full-hood' && slot.kind !== 'open-hood') {
     return { clipMaskCanvas: null, detectedHole: null }
   }
-  const srcW = source instanceof HTMLImageElement ? source.naturalWidth : source.width
-  const srcH = source instanceof HTMLImageElement ? source.naturalHeight : source.height
+  const srcW = 'naturalWidth' in source ? source.naturalWidth : source.width
+  const srcH = 'naturalHeight' in source ? source.naturalHeight : source.height
   if (srcW < 2 || srcH < 2) {
     return { clipMaskCanvas: null, detectedHole: null }
   }
@@ -894,8 +894,8 @@ export async function resolveSlotAsset(
     isPlaceholder = true
   }
 
-  const width = source instanceof HTMLImageElement ? source.naturalWidth : source.width
-  const height = source instanceof HTMLImageElement ? source.naturalHeight : source.height
+  const width = 'naturalWidth' in source ? source.naturalWidth : source.width
+  const height = 'naturalHeight' in source ? source.naturalHeight : source.height
   const { clipMaskCanvas, detectedHole } = analyzeSourceForSlot(slot, source)
 
   const resolved: SlotResolvedAsset = {

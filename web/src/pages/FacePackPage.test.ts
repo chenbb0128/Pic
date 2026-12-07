@@ -3,6 +3,7 @@ import { renderToString } from 'vue/server-renderer'
 import { createMemoryHistory } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAppRouter } from '../router'
+import * as studioImage from '../services/studioImage'
 
 const renderer = createRenderer<object, object>({
   patchProp() {},
@@ -127,6 +128,81 @@ describe('face-pack studio route and access control', () => {
       await vi.waitFor(() => expect(returned.state.unlocked).toBe(true))
     } finally {
       returned.app.unmount()
+    }
+  })
+
+  it('supports direct drag-and-drop onto page/canvas and full reset of anchor, sliders, and slot overrides', async () => {
+    const loadSpy = vi.spyOn(studioImage, 'loadLocalImage').mockImplementation(async (file: File) => ({
+      id: `img-${file.name}`,
+      name: file.name,
+      url: `blob:${file.name}`,
+      image: { naturalWidth: 600, naturalHeight: 600 } as HTMLImageElement,
+      width: 600,
+      height: 600,
+    }))
+
+    const Page = await getPage()
+    const app = renderer.createApp({ ...Page, render: () => null })
+    app.provide(ssrContextKey, {})
+    const vm = app.mount({})
+    const state = (vm.$ as unknown as { setupState: Record<string, any> }).setupState
+
+    try {
+      await vi.waitFor(() => expect(state.checkingAccess).toBe(false))
+      state.password = '87654321'
+      await state.unlock()
+
+      // 1. First drop onto canvas (even when hovering a slot) fills primary photo for all 11 slots
+      state.draggingDropSlotId = 'r2c1-red-apple'
+      const firstFile = new File(['a'], 'main.png', { type: 'image/png' })
+      await state.onCanvasDrop({
+        preventDefault() {},
+        stopPropagation() {},
+        dataTransfer: { files: [firstFile] },
+      })
+      expect(state.primaryEntry?.photo.name).toBe('main.png')
+      expect(Object.keys(state.slotEntries)).toHaveLength(0)
+
+      // 2. Subsequent drop onto a specific slot replaces ONLY that slot
+      state.draggingDropSlotId = 'r2c1-red-apple'
+      const secondFile = new File(['b'], 'smile.png', { type: 'image/png' })
+      await state.onCanvasDrop({
+        preventDefault() {},
+        stopPropagation() {},
+        dataTransfer: { files: [secondFile] },
+      })
+      expect(state.slotEntries['r2c1-red-apple']?.photo.name).toBe('smile.png')
+      expect(state.primaryEntry?.photo.name).toBe('main.png')
+
+      // 3. Modify primary red anchor, global sliders, and per-slot override, then call resetAllOverrides()
+      const origCx = state.primaryEntry.initialAnchor.cx
+      const origCy = state.primaryEntry.initialAnchor.cy
+      state.primaryEntry.anchor.cx = 0.8
+      state.primaryEntry.anchor.cy = 0.2
+      state.primaryEntry.anchor.angleDeg = 18
+      state.globalAdjust.scale = 1.45
+      state.lightingStrength = 120
+      state.blushStrength = 85
+      state.slotOverrides['r1c2-gingerbread'] = { scale: 1.5, dx: 0.2, dy: -0.2, rotationDeg: 12 }
+
+      state.resetAllOverrides()
+
+      expect(state.primaryEntry.anchor.cx).toBe(origCx)
+      expect(state.primaryEntry.anchor.cy).toBe(origCy)
+      expect(state.primaryEntry.anchor.angleDeg).toBe(0)
+      expect(state.globalAdjust.scale).toBe(1)
+      expect(state.lightingStrength).toBe(15)
+      expect(state.blushStrength).toBe(30)
+      expect(state.slotOverrides['r1c2-gingerbread'].scale).toBe(1)
+      expect(Object.keys(state.slotEntries)).toHaveLength(0)
+      expect(state.selectedSlotId).toBeNull()
+
+      // 4. Clear all photos completely
+      await state.clearAllPhotosAndReset()
+      expect(state.primaryEntry).toBeNull()
+    } finally {
+      loadSpy.mockRestore()
+      app.unmount()
     }
   })
 })

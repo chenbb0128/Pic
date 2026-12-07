@@ -88,8 +88,8 @@ export function imageHasTransparentBackground(source: HTMLImageElement | HTMLCan
   if (cached !== undefined) return cached
   if (typeof document === 'undefined') return false
 
-  const srcW = source instanceof HTMLImageElement ? source.naturalWidth : source.width
-  const srcH = source instanceof HTMLImageElement ? source.naturalHeight : source.height
+  const srcW = 'naturalWidth' in source ? source.naturalWidth : source.width
+  const srcH = 'naturalHeight' in source ? source.naturalHeight : source.height
   if (srcW < 2 || srcH < 2) return false
 
   const w = Math.min(64, srcW)

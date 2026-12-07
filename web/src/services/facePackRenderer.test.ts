@@ -20,7 +20,8 @@ describe('christmas face pack definition and geometry', () => {
 
     // Every configured official PNG asset exists under public/
     for (const slot of CHRISTMAS_FACE_PACK.slots) {
-      const diskPath = path.resolve(__dirname, '../../public', slot.assetUrl.replace(/^\//, ''))
+      const cleanRel = slot.assetUrl.split('?')[0]!.replace(/^\//, '')
+      const diskPath = path.resolve(__dirname, '../../public', cleanRel)
       expect(fs.existsSync(diskPath)).toBe(true)
       expect(fs.statSync(diskPath).size).toBeGreaterThan(10_000)
     }
@@ -44,7 +45,53 @@ describe('christmas face pack definition and geometry', () => {
     expect(anchor.source).toBe('alpha')
     expect(anchor.cx).toBeCloseTo(44 / w, 1)
     expect(anchor.cy).toBeGreaterThan(0.35)
-    expect(anchor.cy).toBeLessThan(0.5)
+    expect(anchor.cy).toBeLessThan(0.55)
+  })
+
+  it('anchors to the skin face core (ignoring tall dark hair dome and protruding side ears) on real baby head cutouts', () => {
+    const w = 100
+    const h = 100
+    const rgba = new Uint8ClampedArray(w * h * 4)
+    // Dark bangs/hair dome at y = 12..49, x = 25..75
+    for (let y = 12; y < 50; y++) {
+      for (let x = 25; x < 75; x++) {
+        const p = (y * w + x) * 4
+        rgba[p] = 42
+        rgba[p + 1] = 32
+        rgba[p + 2] = 26
+        rgba[p + 3] = 255
+      }
+    }
+    // Bright baby face skin at y = 50..83, x = 30..70
+    for (let y = 50; y <= 83; y++) {
+      for (let x = 30; x <= 70; x++) {
+        const p = (y * w + x) * 4
+        rgba[p] = 238
+        rgba[p + 1] = 192
+        rgba[p + 2] = 172
+        rgba[p + 3] = 255
+      }
+    }
+    // Protruding ears at eye level y = 52..64, x = 21..29 and x = 71..79
+    for (let y = 52; y <= 64; y++) {
+      for (const x of [22, 23, 24, 25, 26, 27, 28, 29, 71, 72, 73, 74, 75, 76, 77, 78]) {
+        const p = (y * w + x) * 4
+        rgba[p] = 228
+        rgba[p + 1] = 174
+        rgba[p + 2] = 154
+        rgba[p + 3] = 255
+      }
+    }
+
+    const anchor = estimateFaceAnchorFromPixels(rgba, w, h)
+    expect(anchor.source).toBe('alpha')
+    // Must center around the lower-half skin face (~0.62), NOT up in the bangs (~0.45)
+    expect(anchor.cy).toBeGreaterThan(0.58)
+    expect(anchor.cy).toBeLessThan(0.67)
+    // Must exclude protruding ears (radiusX around ~0.21, well below full ear span 0.29)
+    expect(anchor.radiusX).toBeLessThan(0.25)
+    // Includes natural bangs curtain (~0.24) while remaining well below full hair+head height (0.36)
+    expect(anchor.radiusY).toBeLessThan(0.26)
   })
 
   it('estimates face anchor from YCbCr skin-tone pixels on opaque portraits', () => {
@@ -77,12 +124,13 @@ describe('christmas face pack definition and geometry', () => {
 
   it('combines global adjust, per-slot override, tilt, and detected hole accurately', () => {
     const slot = CHRISTMAS_FACE_PACK.slots.find((s) => s.id === 'r4c3-santa-beard-tilt')!
+    expect(slot.headTiltDeg).toBe(0)
     const placement = computeSlotFacePlacement(
       { width: 1000, height: 1000 },
       { width: 400, height: 400 },
       { cx: 0.5, cy: 0.45, radiusX: 0.25, radiusY: 0.25, angleDeg: 2 },
       { ...defaultGlobalFaceAdjust(), scale: 1.1, dx: 0.05 },
-      slot,
+      { ...slot, headTiltDeg: -8 },
       { ...defaultSlotOverride(), scale: 0.9, dy: -0.1, rotationDeg: 5 },
     )
     // headTiltDeg (-8) + override (5) - anchorAngle (2) = -5 deg

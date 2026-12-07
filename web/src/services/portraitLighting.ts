@@ -158,8 +158,8 @@ export function getLitPortraitSource(
   const existing = perImage?.get(clamped)
   if (existing) return existing
 
-  const width = image instanceof HTMLImageElement ? image.naturalWidth : image.width
-  const height = image instanceof HTMLImageElement ? image.naturalHeight : image.height
+  const width = 'naturalWidth' in image ? image.naturalWidth : image.width
+  const height = 'naturalHeight' in image ? image.naturalHeight : image.height
   validateSize(width, height)
 
   const canvas = document.createElement('canvas')
