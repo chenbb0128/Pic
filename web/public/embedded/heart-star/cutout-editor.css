@@ -1,0 +1,170 @@
+.photo-whiten-compact {
+  margin-top: 12px;
+  padding-top: 11px;
+  border-top: 1px dashed #eadfe5;
+}
+.photo-whiten-compact .label {
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+.photo-whiten-compact output {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.photo-batch-sync {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin: 4px 0 10px;
+}
+.photo-batch-sync .btn {
+  height: 34px;
+  padding: 0 4px;
+  font-size: 12px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+.local-cutout-status {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: #faf7f9;
+  color: #6f6570;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.local-cutout-status[data-state="error"] {
+  background: #fff1f1;
+  color: #a63838;
+}
+.local-cutout-status[hidden] {
+  display: none;
+}
+.cutout-editor-toggle {
+  width: 100%;
+  height: 36px;
+  margin-top: 8px;
+  font-size: 12px;
+}
+.cutout-editor {
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid #e8dfe6;
+  border-radius: 12px;
+  background: #fff;
+}
+.cutout-editor[hidden] {
+  display: none;
+}
+.cutout-editor-controls {
+  display: grid;
+  gap: 9px;
+}
+.cutout-editor-controls label {
+  display: grid;
+  gap: 5px;
+  color: #625761;
+  font-size: 12px;
+}
+.cutout-editor-controls select {
+  width: 100%;
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid #ddd3dc;
+  border-radius: 8px;
+  background: #fff;
+  color: #352d35;
+  font-size: 12px;
+}
+.cutout-editor-tools,
+.cutout-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.cutout-editor .btn {
+  width: auto;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+.cutout-editor .cutout-tool[aria-pressed="true"] {
+  border-color: #bf4b7d;
+  background: #fff1f6;
+  color: #a32d61;
+}
+.cutout-brush-control {
+  display: grid !important;
+  grid-template-columns: auto minmax(70px, 1fr) 52px;
+  align-items: center;
+  gap: 8px !important;
+}
+.cutout-brush-control input {
+  width: 100%;
+  accent-color: #c44f83;
+}
+.cutout-brush-control output {
+  text-align: right;
+  color: #817781;
+  font-size: 11px;
+}
+.cutout-editor-stage {
+  position: relative;
+  display: flex;
+  min-height: 180px;
+  max-height: 46vh;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+  margin-top: 10px;
+  border: 1px solid #e6e0e6;
+  border-radius: 10px;
+  background-color: #fff;
+  background-image:
+    linear-gradient(45deg, #e9e9e9 25%, transparent 25%),
+    linear-gradient(-45deg, #e9e9e9 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #e9e9e9 75%),
+    linear-gradient(-45deg, transparent 75%, #e9e9e9 75%);
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  background-size: 16px 16px;
+}
+.cutout-editor-stage canvas {
+  display: block;
+  max-width: 100%;
+  max-height: 45vh;
+  width: auto;
+  height: auto;
+  cursor: crosshair;
+  touch-action: none;
+  box-shadow: none;
+}
+.cutout-editor-stage.is-zoomed {
+  align-items: flex-start;
+  justify-content: flex-start;
+}
+.cutout-editor-stage.is-zoomed canvas {
+  max-width: none;
+  max-height: none;
+}
+.cutout-brush-cursor {
+  position: absolute;
+  z-index: 2;
+  border: 1px solid #d63373;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .9);
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+.cutout-brush-cursor[hidden] {
+  display: none;
+}
+.cutout-editor-note {
+  margin: 8px 0 0;
+  color: #817781;
+  font-size: 11px;
+  line-height: 1.5;
+}

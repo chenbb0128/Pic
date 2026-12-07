@@ -117,6 +117,8 @@
       session.cancelled = true;
     }
     return { begin, apply: commit, restore, valid, isProcessed: image => originals.has(image),
+      originalOf: image => originals.get(image)?.original || null,
+      remember: (image, original, operation = 'cutout') => { if (image && original) originals.set(image, { original, options: { tolerance: 24, feather: 12 }, operation, input: original }); },
       cancel: session => { if (session) session.cancelled = true; } };
   }
   globalThis.HeartStarSolidBackground = { detect, remove, processImage, createStore };
