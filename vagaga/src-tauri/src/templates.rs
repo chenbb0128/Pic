@@ -294,7 +294,7 @@ pub(crate) fn catalog(store: &Store, root: &Path) -> Result<Vec<TemplateDto>, St
         .iter()
         .map(|item| {
             let (width, height) = match item.web_id.as_str() {
-                "爱心横版.png" | "I-ME横版大头.png" => (210., 144.),
+                "爱心横版.png" | "I-ME横版大头.png" | "黄色星星模板.png" | "粉色爱心星星混合.png" => (210., 144.),
                 _ => (144., 210.),
             };
             TemplateDto {

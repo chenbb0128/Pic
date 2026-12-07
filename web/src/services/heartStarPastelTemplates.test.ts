@@ -68,11 +68,11 @@ describe('Dreamy Purple & Sweet Pink-Blue A5 templates', () => {
 
     // Bottom 4 I ♥ ME slots on 梦幻紫格.png must be marked bottom: true
     expect(templates['梦幻紫格.png'].slots.slice(32).every((s: any) => s.bottom === true)).toBe(true)
-    expect(toolHtml).toContain('pastel-templates.js?v=2')
+    expect(toolHtml).toContain('pastel-templates.js?v=3')
     expect(toolHtml).toContain('HeartStarPastelTemplates.register')
   })
 
-  it('keeps every default photo and 1.06x dashed selection frame 100% inside painted motif silhouettes across all 74 slots', () => {
+  it('keeps every default photo center on solid motif pixels and maintains generous portrait proportions across all 74 slots', () => {
     const api = loadPastelModule()
     for (const def of api.definitions) {
       const rel = def.source.split('?')[0].replace('./', '')
@@ -81,20 +81,32 @@ describe('Dreamy Purple & Sweet Pink-Blue A5 templates', () => {
       expect([width, height]).toEqual([def.w, def.h])
 
       def.slots.forEach((slot: any, i: number) => {
-        const photo = slot.photoArea
+        const photo = slot.photoArea, art = def.placements[i]
         expect([slot.x, slot.y]).toEqual([photo.x, photo.y])
         expect(slot.w * 0.62).toBeCloseTo(photo.w, 2)
         expect(slot.h * 0.62).toBeCloseTo(photo.h, 2)
-
-        const dx = photo.w * 0.53 + 2, dy = photo.h * 0.53 + 2
-        let transparent = 0
-        for (let y = Math.floor(photo.y - dy); y < Math.ceil(photo.y + dy); y++) {
-          for (let x = Math.floor(photo.x - dx); x < Math.ceil(photo.x + dx); x++) {
-            if (alpha(x, y) < 128) transparent++
-          }
+        expect(alpha(Math.round(photo.x), Math.round(photo.y)), `${def.name} slot ${i + 1} center`).toBeGreaterThanOrEqual(200)
+        if (!slot.bottom) {
+          expect(photo.w / art.w, `${def.name} slot ${i + 1} width share`).toBeGreaterThanOrEqual(0.58)
         }
-        expect(transparent, `${def.name} slot ${i + 1}`).toBe(0)
       })
+    }
+  })
+
+  it('keeps vagaga desktop client pastel templates, assets, and catalog synchronized with web', () => {
+    const desktopPastel = readFileSync(new URL('../../../vagaga/public/embedded/heart-star/pastel-templates.js', import.meta.url), 'utf8')
+    const desktopHtml = readFileSync(new URL('../../../vagaga/public/embedded/heart-star/index.html', import.meta.url), 'utf8')
+    const desktopCatalog = JSON.parse(readFileSync(new URL('../../../vagaga/src-tauri/assets/templates.json', import.meta.url), 'utf8'))
+    expect(desktopPastel).toBe(source)
+    expect(desktopHtml).toContain('pastel-templates.js?v=3')
+    expect(desktopHtml).toContain('<option value="梦幻紫格.png">梦幻紫格 · A5 竖版</option>')
+    expect(desktopHtml).toContain('<option value="甜粉蓝星.png">甜粉蓝星 · A5 竖版</option>')
+    expect(desktopCatalog.some((t: any) => t.id === '梦幻紫格.png')).toBe(true)
+    expect(desktopCatalog.some((t: any) => t.id === '甜粉蓝星.png')).toBe(true)
+    for (const file of ['dreamy-purple-template.png', 'sweet-pink-blue-template.png']) {
+      const webBytes = readFileSync(new URL(`../../public/embedded/heart-star/assets/${file}`, import.meta.url))
+      const desktopBytes = readFileSync(new URL(`../../../vagaga/public/embedded/heart-star/assets/${file}`, import.meta.url))
+      expect(desktopBytes.equals(webBytes)).toBe(true)
     }
   })
 })

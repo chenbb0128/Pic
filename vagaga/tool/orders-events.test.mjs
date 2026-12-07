@@ -25,10 +25,10 @@ const order = (id, images = []) => ({ id, orderNumber: `ORDER-${id}`, images,
   updatedAt: '2026-11-19T12:00:00', metadata: null })
 
 test('the embedded editor offers the latest presets, lighting and direct photo controls', () => {
-  for (const template of ['草莓.png', '圣诞.png']) {
+  for (const template of ['草莓.png', '圣诞.png', '梦幻紫格.png', '甜粉蓝星.png']) {
     assert.ok(editorSource.includes(`<option value="${template}">`), template)
   }
-  for (const script of ['strawberry-template.js', 'christmas-template.js', 'photo-lighting.js', 'photo-lighting-controls.js']) {
+  for (const script of ['strawberry-template.js', 'christmas-template.js', 'standalone-templates.js', 'pastel-templates.js', 'photo-lighting.js', 'photo-lighting-controls.js', 'photo-beauty-sync.js', 'local-ai-cutout.js', 'cutout-editor.js']) {
     assert.ok(editorSource.includes(`src="./${script}?`), script)
     assert.ok(readFileSync(new URL(`../public/embedded/heart-star/${script}`, import.meta.url)).length)
   }

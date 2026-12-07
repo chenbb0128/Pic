@@ -48,6 +48,9 @@
   margin-top: 8px;
   font-size: 12px;
 }
+.editor-cutout-actions > .cutout-editor-toggle {
+  margin-top: 0;
+}
 
 /* Modal Cutout Refinement Dialog */
 .cutout-dialog {

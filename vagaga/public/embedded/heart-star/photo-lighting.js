@@ -74,21 +74,50 @@
       pixels[pixel + 2] = Math.max(0, Math.min(255, Math.round(pixels[pixel + 2] * gain)));
     }
   }
-  function adjust(image, strength = 100) {
-    validateSize(image.width, image.height); validateStrength(strength);
+  const whitenPresets = [
+    null,
+    { lift: 12, desat: .15, pull: .10 },
+    { lift: 20, desat: .25, pull: .15 },
+    { lift: 26, desat: .35, pull: .20 },
+  ];
+  function validateWhiten(level) {
+    if (!Number.isInteger(level) || level < 0 || level > 3) throw Error('美白档位须在 0 到 3 之间。');
+  }
+  function whiten(pixels, level, start = 0, end = pixels.length) {
+    const preset = whitenPresets[level];
+    if (!preset) return;
+    for (let i = start; i < end; i += 4) {
+      if (!pixels[i + 3]) continue;
+      const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+      const lum = .2126 * r + .7152 * g + .0722 * b;
+      if (!(r >= g - 6 && g >= b - 6 && (r - b) > 10 && lum > 30 && lum < 242)) continue;
+      const skin = Math.max(0, Math.min(1, (r - b) / 55));
+      if (!skin) continue;
+      const channels = [r, g, b];
+      for (let k = 0; k < 3; k++) {
+        let v = lum + (channels[k] - lum) * (1 - preset.desat * skin) + preset.lift * skin;
+        if (k === 0) v -= (r - g) * preset.pull * skin;
+        pixels[i + k] = Math.max(0, Math.min(255, Math.round(v)));
+      }
+    }
+  }
+  function adjust(image, strength = 100, whitenLevel = 0) {
+    validateSize(image.width, image.height); validateStrength(strength); validateWhiten(whitenLevel);
     if (image.data?.length !== image.width * image.height * 4) throw Error('无法读取照片像素，原图已保留。');
     const data = new Uint8ClampedArray(image.data);
     if (strength) { shade(data, curve(data, strength)); sharpen(data, image.width, image.height, strength); }
+    if (whitenLevel) whiten(data, whitenLevel);
     return { width: image.width, height: image.height, data };
   }
   function create() {
     // Slots keep their current render alive; obsolete slider results can be
     // collected. Repeated uses of the same photo/strength share one canvas.
     const images = new WeakMap(), slots = new WeakMap();
-    function cached(image, strength) { return images.get(image)?.get(strength)?.deref(); }
-    function remember(image, strength, canvas) {
+    function cacheKey(strength, whitenLevel) { return whitenLevel ? `${strength}_${whitenLevel}` : strength; }
+    function cached(image, key) { return images.get(image)?.get(key)?.deref(); }
+    function remember(image, key, canvas) {
       if (!images.has(image)) images.set(image, new Map());
-      images.get(image).set(strength, new WeakRef(canvas));
+      images.get(image).set(key, new WeakRef(canvas));
       return canvas;
     }
     function read(image) {
@@ -101,38 +130,49 @@
       return { canvas, context, pixels: context.getImageData(0, 0, width, height) };
     }
     function source(image, strength = 0, slot) {
-      if (!image || !strength) { if (slot) slots.delete(slot); return image; }
+      const whitenLevel = Math.max(0, Math.min(3, Math.round(Number(slot?.photoWhiten) || 0)));
+      if (!image || (!strength && !whitenLevel)) { if (slot) slots.delete(slot); return image; }
       validateStrength(strength);
       const previous = slot && slots.get(slot);
-      if (previous?.image === image && previous.strength === strength) return previous.canvas;
-      let result = cached(image, strength);
+      if (previous?.image === image && previous.strength === strength && previous.whiten === whitenLevel) return previous.canvas;
+      const key = cacheKey(strength, whitenLevel);
+      let result = cached(image, key);
       if (!result) {
         const { canvas, context, pixels } = read(image);
-        shade(pixels.data, curve(pixels.data, strength)); sharpen(pixels.data, pixels.width, pixels.height, strength); context.putImageData(pixels, 0, 0);
-        result = remember(image, strength, canvas);
+        if (strength) { shade(pixels.data, curve(pixels.data, strength)); sharpen(pixels.data, pixels.width, pixels.height, strength); }
+        if (whitenLevel) whiten(pixels.data, whitenLevel);
+        context.putImageData(pixels, 0, 0);
+        result = remember(image, key, canvas);
       }
-      if (slot) slots.set(slot, { image, strength, canvas: result });
+      if (slot) slots.set(slot, { image, strength, whiten: whitenLevel, canvas: result });
       return result;
     }
-    async function prepare(image, strength, cancelled = () => false) {
-      validateStrength(strength);
-      if (!strength) return image;
-      const existing = cached(image, strength); if (existing) return existing;
-      const { canvas, context, pixels } = read(image), gains = curve(pixels.data, strength);
+    async function prepare(image, strength, cancelled = () => false, whitenLevel = 0) {
+      validateStrength(strength); validateWhiten(whitenLevel);
+      if (!strength && !whitenLevel) return image;
+      const key = cacheKey(strength, whitenLevel);
+      const existing = cached(image, key); if (existing) return existing;
+      const { canvas, context, pixels } = read(image), gains = strength ? curve(pixels.data, strength) : null;
       try {
-        for (let start = 0; start < pixels.data.length; start += 1048576) {
+        if (gains) {
+          for (let start = 0; start < pixels.data.length; start += 1048576) {
+            if (cancelled()) throw Error('照片或选择已变化，补光已取消。');
+            shade(pixels.data, gains, start, Math.min(start + 1048576, pixels.data.length));
+            await new Promise(resolve => setTimeout(resolve, 0));
+          }
           if (cancelled()) throw Error('照片或选择已变化，补光已取消。');
-          shade(pixels.data, gains, start, Math.min(start + 1048576, pixels.data.length));
-          await new Promise(resolve => setTimeout(resolve, 0));
+          sharpen(pixels.data, pixels.width, pixels.height, strength);
+        }
+        if (whitenLevel) {
+          if (cancelled()) throw Error('照片或选择已变化，美白已取消。');
+          whiten(pixels.data, whitenLevel);
         }
         if (cancelled()) throw Error('照片或选择已变化，补光已取消。');
-        sharpen(pixels.data, pixels.width, pixels.height, strength);
-        if (cancelled()) throw Error('照片或选择已变化，补光已取消。');
         context.putImageData(pixels, 0, 0);
-        return remember(image, strength, canvas);
+        return remember(image, key, canvas);
       } catch (error) { canvas.width = canvas.height = 0; throw error; }
     }
     return { source, prepare };
   }
-  globalThis.HeartStarPhotoLighting = { adjust, create };
+  globalThis.HeartStarPhotoLighting = { adjust, whiten, create };
 })();
