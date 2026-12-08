@@ -287,16 +287,25 @@
   function analyzePortrait(pixels, width, left, top, right, bottom) {
     const bw = right - left + 1, bh = bottom - top + 1;
     const rowW = new Float64Array(bh), rowCx = new Float64Array(bh);
+    const rowMinX = new Int32Array(bh).fill(-1), rowMaxX = new Int32Array(bh).fill(-1);
     let area = 0, maxRowW = 0;
     for (let ry = 0; ry < bh; ry++) {
       const y = top + ry;
-      let cnt = 0, sx = 0;
+      let cnt = 0, sx = 0, mn = right + 1, mx = -1;
       for (let x = left; x <= right; x++) {
         const a = pixels[(y * width + x) * 4 + 3] / 255;
-        if (a > .08) { cnt += a; sx += (x + .5) * a; }
+        if (a > .08) {
+          cnt += a; sx += (x + .5) * a;
+          if (a > .12) {
+            if (x < mn) mn = x;
+            if (x > mx) mx = x;
+          }
+        }
       }
       rowW[ry] = cnt;
       rowCx[ry] = cnt > 0 ? sx / cnt : left + bw / 2;
+      rowMinX[ry] = mx >= 0 ? mn : -1;
+      rowMaxX[ry] = mx;
       if (cnt > maxRowW) maxRowW = cnt;
       area += cnt;
     }
@@ -307,7 +316,9 @@
     const botRatio = botSpan / bw;
     const topRatio = Math.max(rowW[0], rowW[Math.min(bh - 1, Math.round(bh * .015))]) / bw;
     const fillRatio = area / (bw * bh);
-    const fullRect = botRatio > .85 && topRatio > .85 && fillRatio > .92;
+    // Any opaque rectangular / white-background photo (even with slight rounded corners)
+    // must stay in the inscribed safePhotoArea rather than covering the motif background.
+    const fullRect = botRatio > .75 && topRatio > .75 && fillRatio > .85;
     const bottomBleed = !fullRect && botRatio >= .42;
 
     // Ignore narrow head-top props (apples, pointed hat tips, ears) when locating the core head top.
@@ -330,13 +341,48 @@
     const opticalCx = bottomBleed
       ? (headCx * .65 + (left + bw / 2) * .35)
       : (headCx * .82 + (left + bw / 2) * .18);
-    const coreTop = top + topOrnamentH * .62;
+    const coreTop = top + topOrnamentH * .55;
     const coreH = (bottom + 1) - coreTop;
     const coreW = bw * .62 + headCoreW * .38;
+
+    // Compact silhouette boundary contour for exact in-motif containment testing.
+    const allPts = [], headPts = [];
+    const headCutoffY = top + bh * .58;
+    const rowStep = Math.max(1, Math.floor(bh / 48));
+    for (let ry = 0; ry < bh; ry += rowStep) {
+      if (rowMinX[ry] < 0) continue;
+      const y = top + ry + .5;
+      const pL = [rowMinX[ry] + .5, y], pR = [rowMaxX[ry] + .5, y];
+      allPts.push(pL, pR);
+      if (y <= headCutoffY) headPts.push(pL, pR);
+    }
+    if (rowMinX[0] >= 0) {
+      const pL = [rowMinX[0] + .5, top + .5], pR = [rowMaxX[0] + .5, top + .5];
+      allPts.push(pL, pR); headPts.push(pL, pR);
+    }
+    if (rowMinX[bh - 1] >= 0) {
+      allPts.push([rowMinX[bh - 1] + .5, bottom + .5], [rowMaxX[bh - 1] + .5, bottom + .5]);
+    }
+    const colStep = Math.max(1, Math.floor(bw / 36));
+    for (let x = left; x <= right; x += colStep) {
+      let mnY = bottom + 1, mxY = -1;
+      for (let y = top; y <= bottom; y++) {
+        if (pixels[(y * width + x) * 4 + 3] > 30) {
+          if (y < mnY) mnY = y;
+          if (y > mxY) mxY = y;
+        }
+      }
+      if (mxY >= 0) {
+        allPts.push([x + .5, mnY + .5], [x + .5, mxY + .5]);
+        if (mnY <= headCutoffY) headPts.push([x + .5, mnY + .5]);
+        if (mxY <= headCutoffY) headPts.push([x + .5, mxY + .5]);
+      }
+    }
+
     return {
       bottomBleed, fullRect, fillRatio, topOrnamentH,
       opticalCx, opticalCy: coreTop + coreH * .50,
-      coreTop, coreH, coreW,
+      coreTop, coreH, coreW, allPts, headPts,
     };
   }
 
@@ -397,78 +443,183 @@
     compCanvas.width = compW; compCanvas.height = compH;
     const compPaint = compCanvas.getContext('2d');
     const imgData = compPaint.createImageData(compW, compH);
+    const alpha = new Uint8Array(compW * compH);
     for (let y = minY; y <= maxY; y++) for (let x = minX; x <= maxX; x++) {
       if (!visited[(y - top) * boxW + (x - left)]) continue;
-      const di = ((y - minY) * compW + (x - minX)) * 4;
+      const a = solid[(y * cfg.w + x) * 4 + 3];
+      const idx = (y - minY) * compW + (x - minX);
+      alpha[idx] = a;
+      const di = idx * 4;
       imgData.data[di] = 255; imgData.data[di + 1] = 255; imgData.data[di + 2] = 255;
-      imgData.data[di + 3] = solid[(y * cfg.w + x) * 4 + 3];
+      imgData.data[di + 3] = a;
     }
     compPaint.putImageData(imgData, 0, 0);
-    const result = { x: minX, y: minY, w: compW, h: compH, canvas: compCanvas };
+
+    // 2-pass Chamfer distance from motif exterior (in template pixels) for exact portrait containment.
+    const dist = new Uint16Array(compW * compH);
+    const INF = 10000;
+    for (let y = 0; y < compH; y++) for (let x = 0; x < compW; x++) {
+      const i = y * compW + x;
+      if (alpha[i] < 200) { dist[i] = 0; continue; }
+      if (x === 0 || y === 0 || x === compW - 1 || y === compH - 1) { dist[i] = 1; continue; }
+      let d = INF;
+      if (dist[i - 1] + 1 < d) d = dist[i - 1] + 1;
+      if (dist[i - compW] + 1 < d) d = dist[i - compW] + 1;
+      dist[i] = d;
+    }
+    for (let y = compH - 2; y >= 1; y--) for (let x = compW - 2; x >= 1; x--) {
+      const i = y * compW + x;
+      if (!dist[i]) continue;
+      let d = dist[i];
+      if (dist[i + 1] + 1 < d) d = dist[i + 1] + 1;
+      if (dist[i + compW] + 1 < d) d = dist[i + compW] + 1;
+      dist[i] = d;
+    }
+
+    const result = { x: minX, y: minY, w: compW, h: compH, canvas: compCanvas, dist, fits: new WeakMap() };
     entry.slots.set(key, result);
     return result;
   }
 
+  function contourFits(comp, pts, anchorSrcX, anchorSrcY, targetX, targetY, inset, s) {
+    for (let i = 0; i < pts.length; i++) {
+      const px = Math.round(targetX + (pts[i][0] - anchorSrcX) * s) - comp.x;
+      const py = Math.round(targetY + (pts[i][1] - anchorSrcY) * s) - comp.y;
+      if (px < 0 || px >= comp.w || py < 0 || py >= comp.h) return false;
+      if (comp.dist[py * comp.w + px] < inset) return false;
+    }
+    return true;
+  }
+
+  function maxContainedScale(comp, pts, anchorSrcX, anchorSrcY, targetX, targetY, inset, maxScale) {
+    let lo = .02, hi = maxScale;
+    if (!contourFits(comp, pts, anchorSrcX, anchorSrcY, targetX, targetY, inset, lo)) return 0;
+    for (let step = 0; step < 12; step++) {
+      const mid = (lo + hi) * .5;
+      if (contourFits(comp, pts, anchorSrcX, anchorSrcY, targetX, targetY, inset, mid)) lo = mid; else hi = mid;
+    }
+    return lo;
+  }
+
+  function maxAnchoredScale(comp, pts, anchorSrcX, anchorSrcY, targetX, targetY, inset, maxScale) {
+    const steps = 24, minS = maxScale * .20;
+    let good = 0, fail = maxScale;
+    for (let k = steps; k >= 0; k--) {
+      const s = minS + (maxScale - minS) * (k / steps);
+      if (contourFits(comp, pts, anchorSrcX, anchorSrcY, targetX, targetY, inset, s)) {
+        good = s;
+        if (k === steps) return good;
+        fail = minS + (maxScale - minS) * ((k + 1) / steps);
+        break;
+      }
+    }
+    if (!good) return 0;
+    let lo = good, hi = fail;
+    for (let i = 0; i < 6; i++) {
+      const mid = (lo + hi) * .5;
+      if (contourFits(comp, pts, anchorSrcX, anchorSrcY, targetX, targetY, inset, mid)) lo = mid; else hi = mid;
+    }
+    return lo;
+  }
+
   function smartPortraitLayout(cfg, source, states, index, image, bounds) {
     const m = bounds?.smart;
-    if (!m || !source) return null;
+    // Un-cutout rectangular / white-background photos always use safePhotoArea so they
+    // never cover the motif background or get notched by the heart/star silhouette.
+    if (!m || m.fullRect || !source || !m.allPts?.length) return null;
     const slot = cfg.slots[index] || {};
     const shape = states[index]?.motif?.type || cfg.photoTypes?.[index] || slot.type;
-    // Decorative window templates (strawberry, christmas trees/stockings, hollow rings) keep their window frame
-    // while still benefiting from optical head centering.
+    // Decorative window templates (strawberry, christmas trees/stockings, hollow rings) keep their window frame.
     if (shape === 'rect' || cfg.windowSlots) return null;
     const comp = componentSilhouette(cfg, source, states, index);
     if (!comp) return null;
 
-    const reg = comp;
-    const rCx = reg.x + reg.w / 2, rCy = reg.y + reg.h / 2, rBot = reg.y + reg.h;
     const isHeart = shape === 'heart' || heartOnly(slot, states[index]);
     const isStar = shape === 'star' && !isHeart;
-    const densityFactor = m.bottomBleed ? 1 : (m.fillRatio > .70 ? .90 : 1);
+    const cacheTag = `${isHeart ? 'h' : isStar ? 's' : 'o'}`;
+    const cachedFit = comp.fits.get(image);
+    if (cachedFit && cachedFit.tag === cacheTag) return cachedFit.layout;
 
-    let baseRatio, baseDrawX, baseDrawY, anchorBotY = rBot + 1, clipMode = 'none';
-    if (m.bottomBleed) {
+    const rCx = comp.x + comp.w / 2, rCy = comp.y + comp.h / 2, rBot = comp.y + comp.h;
+    const inset = Math.max(3, Math.round(Math.min(comp.w, comp.h) * (isStar ? .018 : isHeart ? .028 : .032)));
+
+    let baseRatio = 0, targetX = rCx, targetY = rCy, anchorBotY = rBot + 1;
+    let anchoredBottom = false, clipMode = 'full-silhouette', medCy = 0, medR = 0;
+
+    if (m.bottomBleed && m.headPts?.length) {
       if (isStar) {
-        anchorBotY = reg.y + reg.h * .79;
-        baseRatio = Math.min((reg.w * .60) / m.coreW, (reg.h * .62) / m.coreH);
-        baseDrawX = rCx - m.opticalCx * baseRatio;
-        baseDrawY = anchorBotY - (bounds.y + bounds.h) * baseRatio;
-        clipMode = 'star-medallion';
-      } else if (isHeart) {
-        baseRatio = Math.min((reg.w * .80) / m.coreW, (reg.h * .81) / m.coreH);
-        baseDrawX = rCx - m.opticalCx * baseRatio;
-        baseDrawY = anchorBotY - (bounds.y + bounds.h) * baseRatio;
-        clipMode = 'lower-silhouette';
+        medCy = comp.y + comp.h * .505;
+        medR = Math.min(comp.w, comp.h) * .285;
+        const starAnchorY = medCy + medR - 1;
+        const capScale = Math.min((comp.w * .72) / bounds.w, (comp.h * .72) / bounds.h);
+        let bestScore = 0;
+        for (const ox of [0, -.025, .025, -.05, .05]) {
+          const tx = rCx + comp.w * ox;
+          const s = maxAnchoredScale(comp, m.headPts, m.opticalCx, bounds.y + bounds.h, tx, starAnchorY, inset, capScale);
+          const score = s * (1 - Math.abs(ox) * .5);
+          if (score > bestScore) { bestScore = score; baseRatio = s; targetX = tx; }
+        }
+        if (baseRatio > 0) {
+          anchorBotY = starAnchorY;
+          anchoredBottom = true;
+          clipMode = 'star-medallion';
+        }
       } else {
-        baseRatio = Math.min((reg.w * .86) / m.coreW, (reg.h * .86) / m.coreH);
-        baseDrawX = rCx - m.opticalCx * baseRatio;
-        baseDrawY = anchorBotY - (bounds.y + bounds.h) * baseRatio;
-        clipMode = 'lower-silhouette';
+        const capScale = Math.min((comp.w * (isHeart ? .86 : .88)) / bounds.w, (comp.h * (isHeart ? .86 : .88)) / bounds.h);
+        const xShifts = isHeart ? [0, -.03, .03, -.06, .06] : [0, -.02, .02];
+        let bestScore = 0;
+        for (const ox of xShifts) {
+          const tx = rCx + comp.w * ox;
+          const s = maxAnchoredScale(comp, m.headPts, m.opticalCx, bounds.y + bounds.h, tx, rBot + 1, inset, capScale);
+          const score = s * (1 - Math.abs(ox) * .45);
+          if (score > bestScore) { bestScore = score; baseRatio = s; targetX = tx; }
+        }
+        if (baseRatio > 0) {
+          anchorBotY = rBot + 1;
+          anchoredBottom = true;
+          clipMode = 'full-silhouette';
+        }
       }
-    } else if (m.fullRect) {
-      baseRatio = Math.max((reg.w * .90) / bounds.w, (reg.h * .90) / bounds.h);
-      baseDrawX = rCx - (bounds.x + bounds.w / 2) * baseRatio;
-      baseDrawY = rCy - (bounds.y + bounds.h / 2) * baseRatio;
-      clipMode = 'full-silhouette';
-    } else {
-      let boxW, boxH, targetCy;
-      if (isStar) {
-        boxW = reg.w * .61 * densityFactor; boxH = reg.h * .63 * densityFactor; targetCy = reg.y + reg.h * .54;
-      } else if (isHeart) {
-        boxW = reg.w * .71 * densityFactor; boxH = reg.h * .71 * densityFactor; targetCy = reg.y + reg.h * .47;
-      } else {
-        boxW = reg.w * .78 * densityFactor; boxH = reg.h * .78 * densityFactor; targetCy = rCy;
-      }
-      baseRatio = Math.min(boxW / m.coreW, boxH / m.coreH, (reg.w * .94) / bounds.w, (reg.h * .95) / bounds.h);
-      baseDrawX = rCx - m.opticalCx * baseRatio;
-      baseDrawY = targetCy - m.opticalCy * baseRatio;
-      clipMode = 'none';
     }
 
+    if (!(baseRatio > 0)) {
+      const yCandidates = isStar
+        ? [.54, .51, .57, .48, .60]
+        : isHeart
+          ? [.46, .43, .49, .40, .52]
+          : [.50, .48, .52];
+      const xCandidates = (isStar || isHeart) ? [0, -.03, .03, -.06, .06] : [0, -.02, .02];
+      const maxAllowed = isStar
+        ? Math.min((comp.w * .90) / bounds.w, (comp.h * .90) / bounds.h)
+        : isHeart
+          ? Math.min((comp.w * .86) / bounds.w, (comp.h * .86) / bounds.h)
+          : Math.min((comp.w * .82) / bounds.w, (comp.h * .82) / bounds.h);
+      let bestScore = 0;
+      for (const yc of yCandidates) {
+        for (const ox of xCandidates) {
+          const tx = rCx + comp.w * ox, ty = comp.y + comp.h * yc;
+          const s = maxContainedScale(comp, m.allPts, m.opticalCx, m.opticalCy, tx, ty, inset, maxAllowed);
+          const score = s * (1 - Math.abs(ox) * .6 - Math.abs(yc - yCandidates[0]) * .35);
+          if (score > bestScore) { bestScore = score; baseRatio = s; targetX = tx; targetY = ty; }
+        }
+      }
+      anchoredBottom = false;
+      clipMode = 'full-silhouette';
+    }
+
+    if (!(baseRatio > 0)) {
+      comp.fits.set(image, { tag: cacheTag, layout: null });
+      return null;
+    }
+
+    const baseDrawX = targetX - m.opticalCx * baseRatio;
+    const baseDrawY = anchoredBottom
+      ? anchorBotY - (bounds.y + bounds.h) * baseRatio
+      : targetY - m.opticalCy * baseRatio;
     const visLeft = baseDrawX + bounds.x * baseRatio;
     const visTop = baseDrawY + bounds.y * baseRatio;
     const visRight = visLeft + bounds.w * baseRatio;
-    const visBot = m.bottomBleed ? Math.min(visTop + bounds.h * baseRatio, anchorBotY) : visTop + bounds.h * baseRatio;
+    const visBot = anchoredBottom ? Math.min(visTop + bounds.h * baseRatio, anchorBotY) : visTop + bounds.h * baseRatio;
     const frame = {
       x: (visLeft + visRight) / 2,
       y: (visTop + visBot) / 2,
@@ -476,7 +627,12 @@
       h: Math.max(1, visBot - visTop) / .62,
     };
 
-    return { comp, isHeart, isStar, rCx, rCy, anchorBotY, baseRatio, baseDrawX, baseDrawY, clipMode, frame };
+    const layout = {
+      comp, isHeart, isStar, rCx, rCy, targetX, targetY, anchorBotY, anchoredBottom,
+      baseRatio, baseDrawX, baseDrawY, clipMode, medCy, medR, frame,
+    };
+    comp.fits.set(image, { tag: cacheTag, layout });
+    return layout;
   }
 
   function photoFrame(cfg, source, states, index, image) {
@@ -563,11 +719,11 @@
   }
 
   function drawSmartClippedPortrait(ctx, cfg, states, index, image, layout, drawX, drawY, drawW, drawH) {
-    const { comp, isHeart, rCx, clipMode } = layout;
-    const left = Math.max(0, Math.floor(Math.min(comp.x, drawX)));
-    const top = Math.max(0, Math.floor(Math.min(comp.y, drawY)));
-    const right = Math.min(cfg.w, Math.ceil(Math.max(comp.x + comp.w, drawX + drawW)));
-    const bottom = Math.min(cfg.h, Math.ceil(Math.max(comp.y + comp.h, drawY + drawH)));
+    const { comp, rCx, clipMode } = layout;
+    const left = Math.max(0, Math.floor(comp.x));
+    const top = Math.max(0, Math.floor(comp.y));
+    const right = Math.min(cfg.w, Math.ceil(comp.x + comp.w));
+    const bottom = Math.min(cfg.h, Math.ceil(comp.y + comp.h));
     const boxWidth = right - left, boxHeight = bottom - top;
     if (boxWidth <= 0 || boxHeight <= 0) return;
 
@@ -584,37 +740,23 @@
 
       const maskPaint = maskLayer.getContext('2d');
       maskPaint.scale(pixelW / boxWidth, pixelH / boxHeight);
-      if (clipMode === 'full-silhouette') {
-        maskPaint.drawImage(comp.canvas, comp.x - left, comp.y - top, comp.w, comp.h);
-      } else if (clipMode === 'lower-silhouette') {
-        maskPaint.drawImage(comp.canvas, comp.x - left, comp.y - top, comp.w, comp.h);
-        const splitY = comp.y + comp.h * (isHeart ? .36 : .44);
-        const localSplit = splitY - top;
-        if (localSplit > 0) {
-          maskPaint.fillStyle = '#fff';
-          maskPaint.fillRect(0, 0, boxWidth, localSplit);
-        }
-        const grad = maskPaint.createLinearGradient(0, Math.max(0, localSplit), 0, Math.max(0.1, localSplit + 6));
-        grad.addColorStop(0, 'rgba(255,255,255,1)');
-        grad.addColorStop(1, 'rgba(255,255,255,0)');
-        maskPaint.fillStyle = grad;
-        maskPaint.fillRect(0, Math.max(0, localSplit), boxWidth, 6);
-      } else if (clipMode === 'star-medallion') {
-        const medCy = comp.y + comp.h * .505;
-        const medR = Math.min(comp.w, comp.h) * .285;
+      if (clipMode === 'star-medallion') {
+        const medCy = layout.medCy || (comp.y + comp.h * .505);
+        const medR = layout.medR || (Math.min(comp.w, comp.h) * .285);
         const localMedCy = medCy - top;
         maskPaint.fillStyle = '#fff';
+        if (localMedCy + 1 > 0) {
+          maskPaint.fillRect(0, 0, boxWidth, localMedCy + 1);
+        }
         maskPaint.beginPath();
         maskPaint.arc(rCx - left, localMedCy, medR, 0, Math.PI);
         maskPaint.closePath();
         maskPaint.fill();
+        // Always intersect BOTH halves with the exact motif silhouette so 0 pixels can escape outside.
         maskPaint.globalCompositeOperation = 'source-in';
         maskPaint.drawImage(comp.canvas, comp.x - left, comp.y - top, comp.w, comp.h);
-        maskPaint.globalCompositeOperation = 'source-over';
-        if (localMedCy + 1 > 0) {
-          maskPaint.fillStyle = '#fff';
-          maskPaint.fillRect(0, 0, boxWidth, localMedCy + 1);
-        }
+      } else {
+        maskPaint.drawImage(comp.canvas, comp.x - left, comp.y - top, comp.w, comp.h);
       }
 
       const paint = layer.getContext('2d');
@@ -643,41 +785,16 @@
       const sizeFactor = (size / .62) * (state.imageScale ?? 1);
       const ratio = smart.baseRatio * sizeFactor;
       if (!(ratio > 0)) return;
-      let drawX, drawY;
-      if (m.bottomBleed) {
-        drawX = smart.rCx + offX - m.opticalCx * ratio;
-        drawY = smart.anchorBotY + offY - (bounds.y + bounds.h) * ratio;
-      } else if (m.fullRect) {
-        drawX = smart.rCx + offX - (bounds.x + bounds.w / 2) * ratio;
-        drawY = smart.rCy + offY - (bounds.y + bounds.h / 2) * ratio;
-      } else {
-        const targetCy = smart.baseDrawY + m.opticalCy * smart.baseRatio;
-        drawX = smart.rCx + offX - m.opticalCx * ratio;
-        drawY = targetCy + offY - m.opticalCy * ratio;
-      }
-      const drawW = imgW * ratio, drawH = imgH * ratio;
-      if (smart.clipMode === 'none') {
-        ctx.drawImage(image, drawX, drawY, drawW, drawH);
-      } else {
-        drawSmartClippedPortrait(ctx, cfg, states, index, image, smart, drawX, drawY, drawW, drawH);
-      }
+      const drawX = smart.targetX + offX - m.opticalCx * ratio;
+      const drawY = smart.anchoredBottom
+        ? smart.anchorBotY + offY - (bounds.y + bounds.h) * ratio
+        : smart.targetY + offY - m.opticalCy * ratio;
+      drawSmartClippedPortrait(ctx, cfg, states, index, image, smart, drawX, drawY, imgW * ratio, imgH * ratio);
       return;
     }
 
     const f = photoFrame(cfg, source, states, index, image);
     if (!f.w || !f.h) return;
-    if (bounds.smart && !bounds.smart.fullRect) {
-      const m = bounds.smart;
-      const ratio = Math.min(f.w * size / m.coreW, f.h * size / m.coreH) * (state.imageScale ?? 1);
-      const x = f.x + offX, y = f.y + offY;
-      const drawX = x - m.opticalCx * ratio, drawY = y - m.opticalCy * ratio;
-      if (!cfg.clipFittedPhotos) {
-        ctx.drawImage(image, drawX, drawY, imgW * ratio, imgH * ratio);
-        return;
-      }
-      maskedPhoto(ctx, cfg, source, states, index, image, drawX, drawY, imgW * ratio, imgH * ratio);
-      return;
-    }
     const ratio = Math.min(f.w * size / bounds.w, f.h * size / bounds.h) * (state.imageScale ?? 1);
     const x = f.x + offX, y = f.y + offY;
     // Draw the FULL image with its original alpha, never a cropped source rect.
@@ -991,5 +1108,5 @@
     return { update, dragging: () => !!drag };
   }
 
-  globalThis.HeartStarBackground = { has, photoOnly, apply, draw, drawPhoto, drawFittedPhoto, drawCoverPhoto, photoFrame, photoAreas, drawTemplate, measureRegions, measureBackgroundRegions, regions, frame, create, createDrag, outerMask, analyzePortrait };
+  globalThis.HeartStarBackground = { has, photoOnly, apply, draw, drawPhoto, drawFittedPhoto, drawCoverPhoto, photoFrame, photoAreas, drawTemplate, measureRegions, measureBackgroundRegions, regions, frame, create, createDrag, outerMask, analyzePortrait, smartPortraitLayout };
 })();
