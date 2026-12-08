@@ -225,37 +225,7 @@ function fitItemInCell(item: LayoutItem, cell: SplitCell, autoRotate: boolean): 
   }
 }
 
-function assignFixedStickerSlots(
-  template: SplitTemplate,
-  rows: readonly FixedRowSpec[],
-  itemCount: number,
-): number[] {
-  const sameCols = rows.every((r) => r.cols === rows[0]?.cols)
-  if (!sameCols || template === 'sticker-mixed-14') {
-    const out: number[] = []
-    rows.forEach((row, rowIndex) => {
-      const idx = rowIndex % itemCount
-      for (let col = 0; col < row.cols; col += 1) out.push(idx)
-    })
-    return out
-  }
-
-  const rowCount = rows.length
-  const cols = rows[0]!.cols
-  const totalSlots = rowCount * cols
-
-  if (itemCount > rowCount) {
-    // More images than rows: distribute total slots evenly, keeping each image's copies contiguous.
-    const out: number[] = []
-    const base = Math.floor(totalSlots / itemCount)
-    const extra = totalSlots % itemCount
-    for (let i = 0; i < itemCount; i += 1) {
-      const count = base + (i < extra ? 1 : 0)
-      for (let k = 0; k < count; k += 1) out.push(i)
-    }
-    return out.slice(0, totalSlots)
-  }
-
+function assignUniformRows(rowCount: number, cols: number, itemCount: number): number[] {
   const out: number[] = []
   const fullRounds = Math.floor(rowCount / itemCount)
   const fullRowCount = fullRounds * itemCount
@@ -268,41 +238,69 @@ function assignFixedStickerSlots(
   if (remRows === 0) return out
 
   const remSlots = remRows * cols
-  if (remSlots < itemCount) {
+  if (remSlots <= itemCount) {
     for (let i = 0; i < remSlots; i += 1) out.push(i)
     return out
   }
 
-  // Distribute remaining rows evenly across all items without splitting items across row boundaries
-  // when each remaining row has a clean slice (e.g. 4 items in 1.5cm 3×6 => abb, ccd).
+  // Distribute remaining rows across all items without splitting items across row boundaries
+  // whenever every row's per-item count stays within [floor(remSlots/itemCount), ceil(remSlots/itemCount)]
+  // (e.g. 4 items in 2×3 => abb, ccd; 4 items in 1×4 => abcd; 4 items in 2×2 => ab, cd).
   if (itemCount >= remRows) {
-    let cursor = 0
-    for (let r = 0; r < remRows; r += 1) {
-      const remainingRows = remRows - r
-      const remainingItems = itemCount - cursor
-      const groupSize = Math.ceil(remainingItems / remainingRows)
-      const slice: number[] = []
-      for (let j = 0; j < groupSize; j += 1) slice.push(cursor + j)
-      cursor += groupSize
+    const minGroupSize = Math.floor(itemCount / remRows)
+    const maxGroupSize = Math.ceil(itemCount / remRows)
+    const minTarget = Math.floor(remSlots / itemCount)
+    const maxTarget = Math.ceil(remSlots / itemCount)
+    const balancedPerRow =
+      Math.floor(cols / maxGroupSize) >= minTarget && Math.ceil(cols / minGroupSize) <= maxTarget
 
-      const rowBase = Math.floor(cols / slice.length)
-      const rowExtra = cols % slice.length
-      const trailingExtra = r % 2 === 0
-      for (let j = 0; j < slice.length; j += 1) {
-        const getsExtra = trailingExtra ? j >= slice.length - rowExtra : j < rowExtra
-        const count = rowBase + (getsExtra ? 1 : 0)
-        for (let k = 0; k < count; k += 1) out.push(slice[j]!)
+    if (balancedPerRow) {
+      let cursor = 0
+      for (let r = 0; r < remRows; r += 1) {
+        const remainingRows = remRows - r
+        const remainingItems = itemCount - cursor
+        const groupSize = Math.ceil(remainingItems / remainingRows)
+        const slice: number[] = []
+        for (let j = 0; j < groupSize; j += 1) slice.push(cursor + j)
+        cursor += groupSize
+
+        const rowBase = Math.floor(cols / slice.length)
+        const rowExtra = cols % slice.length
+        const trailingExtra = r % 2 === 0
+        for (let j = 0; j < slice.length; j += 1) {
+          const getsExtra = trailingExtra ? j >= slice.length - rowExtra : j < rowExtra
+          const count = rowBase + (getsExtra ? 1 : 0)
+          for (let k = 0; k < count; k += 1) out.push(slice[j]!)
+        }
       }
+      return out
     }
-    return out
   }
 
-  // Fallback when itemCount < remRows (e.g. 3 items, 2 remRows of 4 cols): balanced contiguous fill.
+  // Fallback when per-row slicing would be unbalanced (e.g. 3 items in 2×3 => aab, bcc).
   const base = Math.floor(remSlots / itemCount)
   const extra = remSlots % itemCount
   for (let i = 0; i < itemCount; i += 1) {
     const count = base + (i < extra ? 1 : 0)
     for (let k = 0; k < count; k += 1) out.push(i)
+  }
+  return out
+}
+
+function assignFixedStickerSlots(
+  rows: readonly FixedRowSpec[],
+  itemCount: number,
+): number[] {
+  const out: number[] = []
+  let start = 0
+  while (start < rows.length) {
+    const head = rows[start]!
+    let end = start + 1
+    while (end < rows.length && rows[end]!.cols === head.cols && rows[end]!.sizeMm === head.sizeMm) {
+      end += 1
+    }
+    out.push(...assignUniformRows(end - start, head.cols, itemCount))
+    start = end
   }
   return out
 }
@@ -326,7 +324,7 @@ export function arrangeSplitItems(
   if (!cells.length) return { placements: [], overflow: 0 }
 
   const fixedRows = FIXED_STICKER_ROWS[template]
-  const fixedAssignments = fixedRows ? assignFixedStickerSlots(template, fixedRows, active.length) : null
+  const fixedAssignments = fixedRows ? assignFixedStickerSlots(fixedRows, active.length) : null
 
   const placements: Placement[] = []
   let assignedIndex = 0

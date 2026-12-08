@@ -250,14 +250,34 @@ describe('split-grid packing (分格拼版)', () => {
       'santa', 'santa',
     ])
 
-    // 混合尺寸 (14贴: 2+2+3+3+4): 5 rows, each row repeats one image
+    // 混合尺寸 (14贴: 2+2 / 3+3 / 4) with 4 images (a,b,c,d): AB / CD / ABB / CCD / abcd
     const mixed = arrangeSplitItems(a5Portrait, items, 2, 2, 'sticker-mixed-14', true)
     expect(mixed.placements.map((p) => p.itemId)).toEqual([
+      'apple', 'wreath',
+      'ginger', 'santa',
+      'apple', 'wreath', 'wreath',
+      'ginger', 'ginger', 'santa',
+      'apple', 'wreath', 'ginger', 'santa',
+    ])
+
+    // 混合尺寸 with 2 images (a,b): AA / BB / AAA / BBB / AABB
+    const mixedTwo = arrangeSplitItems(a5Portrait, items.slice(0, 2), 2, 2, 'sticker-mixed-14', true)
+    expect(mixedTwo.placements.map((p) => p.itemId)).toEqual([
       'apple', 'apple',
       'wreath', 'wreath',
-      'ginger', 'ginger', 'ginger',
-      'santa', 'santa', 'santa',
-      'apple', 'apple', 'apple', 'apple',
+      'apple', 'apple', 'apple',
+      'wreath', 'wreath', 'wreath',
+      'apple', 'apple', 'wreath', 'wreath',
+    ])
+
+    // 混合尺寸 with 3 images (a,b,c): AB / CC / AAB / BCC / ABCC (balanced per size band)
+    const mixedThree = arrangeSplitItems(a5Portrait, items.slice(0, 3), 2, 2, 'sticker-mixed-14', true)
+    expect(mixedThree.placements.map((p) => p.itemId)).toEqual([
+      'apple', 'wreath',
+      'ginger', 'ginger',
+      'apple', 'apple', 'wreath',
+      'wreath', 'ginger', 'ginger',
+      'apple', 'wreath', 'ginger', 'ginger',
     ])
   })
 })
