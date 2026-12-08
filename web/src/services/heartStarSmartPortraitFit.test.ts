@@ -33,9 +33,6 @@ class FakeCanvas {
           }
         }
       },
-      createImageData(w: number, h: number) {
-        return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }
-      },
       getImageData(sx: number, sy: number, sw: number, sh: number) {
         const out = new Uint8ClampedArray(sw * sh * 4)
         if (!self.pixels) return { width: sw, height: sh, data: out }
@@ -51,21 +48,6 @@ class FakeCanvas {
         }
         return { width: sw, height: sh, data: out }
       },
-      putImageData(imgData: { width: number; height: number; data: Uint8ClampedArray }, dx = 0, dy = 0) {
-        if (!self.pixels || self.pixels.length !== self.width * self.height * 4) {
-          self.pixels = new Uint8ClampedArray(self.width * self.height * 4)
-        }
-        for (let y = 0; y < imgData.height; y++) {
-          for (let x = 0; x < imgData.width; x++) {
-            const si = (y * imgData.width + x) * 4
-            const di = ((dy + y) * self.width + (dx + x)) * 4
-            self.pixels[di] = imgData.data[si]
-            self.pixels[di + 1] = imgData.data[si + 1]
-            self.pixels[di + 2] = imgData.data[si + 2]
-            self.pixels[di + 3] = imgData.data[si + 3]
-          }
-        }
-      },
     }
   }
 }
@@ -80,7 +62,6 @@ function loadApi() {
 
 function makeMask(w: number, h: number, paint: (x: number, y: number) => boolean) {
   const pixels = new Uint8ClampedArray(w * h * 4)
-  let left = w, top = h, right = -1, bottom = -1
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       if (paint(x, y)) {
@@ -88,14 +69,10 @@ function makeMask(w: number, h: number, paint: (x: number, y: number) => boolean
         pixels[(y * w + x) * 4 + 1] = 160
         pixels[(y * w + x) * 4 + 2] = 180
         pixels[(y * w + x) * 4 + 3] = 255
-        if (x < left) left = x
-        if (x > right) right = x
-        if (y < top) top = y
-        if (y > bottom) bottom = y
       }
     }
   }
-  return { width: w, height: h, naturalWidth: w, naturalHeight: h, pixels, w, h, left, top, right, bottom }
+  return { width: w, height: h, naturalWidth: w, naturalHeight: h, pixels }
 }
 
 function makeHeartTemplate(size = 240) {
@@ -107,6 +84,12 @@ function makeHeartTemplate(size = 240) {
     const a = nx * nx + ny * ny - 1
     return a * a * a - nx * nx * ny * ny * ny <= 0
   })
+}
+
+function makeCircleTemplate(size = 240) {
+  const pad = 20, W = size + pad * 2, H = size + pad * 2
+  const cx = W / 2, cy = H / 2, r = size * 0.46
+  return makeMask(W, H, (x, y) => (x - cx) ** 2 + (y - cy) ** 2 <= r * r)
 }
 
 function makeStarTemplate(size = 240) {
@@ -128,131 +111,64 @@ function makeStarTemplate(size = 240) {
   })
 }
 
-describe('smart portrait silhouette adaptation & strict containment', () => {
-  it('distinguishes floating pure heads, half-body cutouts, and un-cutout fullRect photos', () => {
+describe('heart-star photoFrame invariance across one-click cutout', () => {
+  it('keeps the exact same photoFrame position and size before and after cutout on hearts and circles', () => {
     const api = loadApi()
-
-    // Archetype 1: pure floating round head
-    const pureHead = makeMask(120, 130, (x, y) => ((x - 60) / 50) ** 2 + ((y - 65) / 56) ** 2 <= 1)
-    const pureMeta = api.analyzePortrait(pureHead.pixels, pureHead.w, pureHead.left, pureHead.top, pureHead.right, pureHead.bottom)
-    expect(pureMeta.bottomBleed).toBe(false)
-    expect(pureMeta.fullRect).toBe(false)
-    expect(pureMeta.topOrnamentH).toBe(0)
-    expect(pureMeta.fillRatio).toBeGreaterThan(0.70)
-
-    // Archetype 2: half-body hooded child with wide torso reaching bottom edge
-    const halfBody = makeMask(140, 150, (x, y) => {
-      const inHead = ((x - 80) / 36) ** 2 + ((y - 52) / 42) ** 2 <= 1
-      const inTorso = y >= 82 && x >= 12 && x <= 132
-      return inHead || inTorso
+    const beforeCutout = makeMask(140, 140, () => true)
+    const afterCutout = makeMask(140, 140, (x, y) => {
+      const inApple = ((x - 70) / 14) ** 2 + ((y - 20) / 14) ** 2 <= 1
+      const inCatHead = ((x - 70) / 48) ** 2 + ((y - 78) / 42) ** 2 <= 1
+      const inChest = y >= 98 && x >= 18 && x <= 122
+      return inApple || inCatHead || inChest
     })
-    const halfMeta = api.analyzePortrait(halfBody.pixels, halfBody.w, halfBody.left, halfBody.top, halfBody.right, halfBody.bottom)
-    expect(halfMeta.bottomBleed).toBe(true)
-    expect(halfMeta.fullRect).toBe(false)
-    expect(halfMeta.opticalCx).toBeGreaterThan(74)
 
-    // Archetype 3: solid white-background / rectangular photo (even with small rounded corners)
-    const rectPhoto = makeMask(140, 140, (x, y) => {
-      const rx = Math.max(0, Math.abs(x - 70) - 62)
-      const ry = Math.max(0, Math.abs(y - 70) - 62)
-      return rx * rx + ry * ry <= 8 * 8
-    })
-    const rectMeta = api.analyzePortrait(rectPhoto.pixels, rectPhoto.w, rectPhoto.left, rectPhoto.top, rectPhoto.right, rectPhoto.bottom)
-    expect(rectMeta.fullRect).toBe(true)
-    expect(rectMeta.bottomBleed).toBe(false)
-  })
-
-  it('discounts narrow head-top props (apples) and side pom-poms for optical centering', () => {
-    const api = loadApi()
-
-    const appleGirl = makeMask(140, 150, (x, y) => {
-      const inApple = ((x - 86) / 18) ** 2 + ((y - 22) / 18) ** 2 <= 1
-      const inHead = ((x - 70) / 54) ** 2 + ((y - 94) / 48) ** 2 <= 1
-      return inApple || inHead
-    })
-    const appleMeta = api.analyzePortrait(appleGirl.pixels, appleGirl.w, appleGirl.left, appleGirl.top, appleGirl.right, appleGirl.bottom)
-    expect(appleMeta.bottomBleed).toBe(false)
-    expect(appleMeta.topOrnamentH).toBeGreaterThan(25)
-    const rawCy = (appleGirl.top + appleGirl.bottom + 1) / 2
-    expect(appleMeta.opticalCy).toBeGreaterThan(rawCy + 6)
-
-    const santaHead = makeMask(150, 140, (x, y) => {
-      const inPom = ((x - 16) / 12) ** 2 + ((y - 54) / 12) ** 2 <= 1
-      const inHead = ((x - 86) / 46) ** 2 + ((y - 74) / 54) ** 2 <= 1
-      return inPom || inHead
-    })
-    const santaMeta = api.analyzePortrait(santaHead.pixels, santaHead.w, santaHead.left, santaHead.top, santaHead.right, santaHead.bottom)
-    const rawCx = (santaHead.left + santaHead.right + 1) / 2
-    expect(santaMeta.opticalCx).toBeGreaterThan(rawCx + 8)
-  })
-
-  it('keeps un-cutout fullRect photos out of smartPortraitLayout so they use safePhotoArea without covering hearts', () => {
-    const api = loadApi()
-    const heart = makeHeartTemplate(240)
-    const cfg = {
-      w: heart.w,
-      h: heart.h,
-      slots: [{ x: heart.w / 2, y: heart.h / 2, w: 140, h: 140, type: 'heart' }],
-      placements: [{ x: 0, y: 0, w: heart.w, h: heart.h }],
-    }
-    const states = [{ size: 0.62, dx: 0, dy: 0 }]
-    const whiteBgPhoto = makeMask(120, 120, () => true)
-    const smart = api.analyzePortrait(whiteBgPhoto.pixels, whiteBgPhoto.w, 0, 0, 119, 119)
-    const layout = api.smartPortraitLayout(cfg, heart, states, 0, whiteBgPhoto, { x: 0, y: 0, w: 120, h: 120, smart })
-    expect(layout).toBeNull()
-  })
-
-  it('keeps 100% of floating-head and half-body head contours strictly INSIDE Heart and Star silhouettes', () => {
-    const api = loadApi()
-    const heart = makeHeartTemplate(240)
-    const star = makeStarTemplate(240)
-
-    const appleGirl = makeMask(140, 150, (x, y) => {
-      const inApple = ((x - 86) / 18) ** 2 + ((y - 22) / 18) ** 2 <= 1
-      const inHead = ((x - 70) / 54) ** 2 + ((y - 94) / 48) ** 2 <= 1
-      return inApple || inHead
-    })
-    const appleSmart = api.analyzePortrait(appleGirl.pixels, appleGirl.w, appleGirl.left, appleGirl.top, appleGirl.right, appleGirl.bottom)
-    const appleBounds = { x: appleGirl.left, y: appleGirl.top, w: appleGirl.right - appleGirl.left + 1, h: appleGirl.bottom - appleGirl.top + 1, smart: appleSmart }
-
-    const halfBody = makeMask(140, 150, (x, y) => {
-      const inHead = ((x - 72) / 36) ** 2 + ((y - 52) / 42) ** 2 <= 1
-      const inTorso = y >= 84 && x >= 16 && x <= 126
-      return inHead || inTorso
-    })
-    const halfSmart = api.analyzePortrait(halfBody.pixels, halfBody.w, halfBody.left, halfBody.top, halfBody.right, halfBody.bottom)
-    const halfBounds = { x: halfBody.left, y: halfBody.top, w: halfBody.right - halfBody.left + 1, h: halfBody.bottom - halfBody.top + 1, smart: halfSmart }
-
-    for (const [motif, type] of [[heart, 'heart'], [star, 'star']] as const) {
+    for (const [motif, type] of [[makeHeartTemplate(), 'heart'], [makeCircleTemplate(), 'circle']] as const) {
       const cfg = {
-        w: motif.w,
-        h: motif.h,
-        slots: [{ x: motif.w / 2, y: motif.h / 2, w: 140, h: 140, type }],
-        placements: [{ x: 0, y: 0, w: motif.w, h: motif.h }],
+        w: motif.width,
+        h: motif.height,
+        slots: [{ x: motif.width / 2, y: motif.height / 2, w: 140, h: 140, type }],
+        placements: [{ x: 0, y: 0, w: motif.width, h: motif.height }],
       }
       const states = [{ size: 0.62, dx: 0, dy: 0 }]
 
-      // 1. Floating head with top apple: ALL contour points must stay strictly inside motif!
-      const floatLayout = api.smartPortraitLayout(cfg, motif, states, 0, appleGirl, appleBounds)
-      expect(floatLayout).not.toBeNull()
-      expect(floatLayout.clipMode).toBe('full-silhouette')
-      expect(appleBounds.w * floatLayout.baseRatio).toBeGreaterThan(floatLayout.comp.w * 0.35)
-      for (const [px, py] of appleSmart.allPts) {
-        const tx = Math.round(floatLayout.baseDrawX + px * floatLayout.baseRatio)
-        const ty = Math.round(floatLayout.baseDrawY + py * floatLayout.baseRatio)
-        expect(motif.pixels[(ty * motif.w + tx) * 4 + 3]).toBeGreaterThan(200)
-      }
+      const frameBefore = api.photoFrame(cfg, motif, states, 0, beforeCutout)
+      const frameAfter = api.photoFrame(cfg, motif, states, 0, afterCutout)
+      expect(frameAfter).toEqual(frameBefore)
+    }
+  })
 
-      // 2. Half-body cutout: ALL head points must stay strictly inside motif & never shrink to invisible!
-      const halfLayout = api.smartPortraitLayout(cfg, motif, states, 0, halfBody, halfBounds)
-      expect(halfLayout).not.toBeNull()
-      expect(halfLayout.clipMode).toBe(type === 'star' ? 'star-medallion' : 'full-silhouette')
-      expect(halfBounds.w * halfLayout.baseRatio).toBeGreaterThan(halfLayout.comp.w * 0.35)
-      for (const [px, py] of halfSmart.headPts) {
-        const tx = Math.round(halfLayout.baseDrawX + px * halfLayout.baseRatio)
-        const ty = Math.round(halfLayout.baseDrawY + py * halfLayout.baseRatio)
-        expect(motif.pixels[(ty * motif.w + tx) * 4 + 3]).toBeGreaterThan(200)
-      }
+  it('keeps the star photoFrame centered at the same point and strictly inside the star after cutout', () => {
+    const api = loadApi()
+    const star = makeStarTemplate()
+    const beforeCutout = makeMask(140, 140, () => true)
+    const afterCutout = makeMask(140, 140, (x, y) => {
+      const inApple = ((x - 70) / 14) ** 2 + ((y - 20) / 14) ** 2 <= 1
+      const inCat = ((x - 70) / 48) ** 2 + ((y - 82) / 46) ** 2 <= 1
+      return inApple || inCat
+    })
+    const cfg = {
+      w: star.width,
+      h: star.height,
+      slots: [{ x: star.width / 2, y: star.height / 2, w: 140, h: 140, type: 'star' }],
+      placements: [{ x: 0, y: 0, w: star.width, h: star.height }],
+    }
+    const states = [{ size: 0.62, dx: 0, dy: 0 }]
+
+    const frameBefore = api.photoFrame(cfg, star, states, 0, beforeCutout)
+    const frameAfter = api.photoFrame(cfg, star, states, 0, afterCutout)
+    expect(frameAfter.x).toBeCloseTo(frameBefore.x, 5)
+    expect(frameAfter.y).toBeCloseTo(frameBefore.y, 5)
+    // All 4 corners of the drawn box (at default size 0.62) stay strictly inside the star silhouette.
+    const halfW = (frameAfter.w * 0.62) / 2
+    const halfH = (frameAfter.h * 0.62) / 2
+    for (const [cx, cy] of [
+      [frameAfter.x - halfW, frameAfter.y - halfH],
+      [frameAfter.x + halfW, frameAfter.y - halfH],
+      [frameAfter.x - halfW, frameAfter.y + halfH],
+      [frameAfter.x + halfW, frameAfter.y + halfH],
+    ]) {
+      const px = Math.round(cx), py = Math.round(cy)
+      expect(star.pixels[(py * star.width + px) * 4 + 3]).toBeGreaterThan(200)
     }
   })
 })

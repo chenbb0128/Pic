@@ -16,6 +16,19 @@ import { formatBytes } from '../services/pngExporter'
 import { imageContour } from '../services/imageContour'
 import { drawPreviewWatermark } from '../services/studioWatermark'
 import { composeFooterText, DEFAULT_FOOTER_PREFIX, drawStudioFooter, FOOTER_PREFIXES, normalizeFooterPrefix, normalizeSheetCount, numberedPaper, type FooterPrefix } from '../services/studioNumbering'
+import { creativeFontGroups, ensureCreativeFont } from '../services/creativeFonts'
+import {
+  cloneNameRowConfig,
+  DEFAULT_NAME_ROW_CONFIG,
+  drawStudioNameRow,
+  isNameRowActive,
+  normalizeNameRowCount,
+  normalizeNameRowHeightMm,
+  paperForNameRowLayout,
+  shiftPlacementsForNameRow,
+  type NameRowPosition,
+  type StudioNameRowConfig,
+} from '../services/studioNameRow'
 
 interface StudioAsset extends LocalImage {
   widthMm: number
@@ -95,6 +108,7 @@ interface StudioBoard {
   gapYmm: number
   autoGap: boolean
   useContours: boolean
+  nameRow?: StudioNameRowConfig
   assets: StudioAsset[]
   groups: LockedGroup[]
   manualPlacements: Placement[]
@@ -110,6 +124,8 @@ interface BoardScene {
   footerText: string
   sheetTotal: number | ''
   sheetIndex: number | ''
+  gapYmm?: number
+  nameRow?: StudioNameRowConfig
   assets: StudioAsset[]
   placements: Placement[]
 }
@@ -127,6 +143,28 @@ const footerText = ref('')
 const sheetTotal = ref<number | ''>(1)
 const sheetIndex = ref<number | ''>(1)
 let clearingDownloadedFooter = false
+const nameRowEnabled = ref(DEFAULT_NAME_ROW_CONFIG.enabled)
+const nameRowText = ref(DEFAULT_NAME_ROW_CONFIG.text)
+const nameRowPosition = ref<NameRowPosition>(DEFAULT_NAME_ROW_CONFIG.position)
+const nameRowAutoCount = ref(DEFAULT_NAME_ROW_CONFIG.autoCount)
+const nameRowCount = ref(DEFAULT_NAME_ROW_CONFIG.count)
+const nameRowHeightMm = ref(DEFAULT_NAME_ROW_CONFIG.heightMm)
+const nameRowFont = ref(DEFAULT_NAME_ROW_CONFIG.font)
+const nameRowColor = ref(DEFAULT_NAME_ROW_CONFIG.color)
+const nameRowStrokeEnabled = ref(DEFAULT_NAME_ROW_CONFIG.strokeEnabled)
+const nameRowStrokeColor = ref(DEFAULT_NAME_ROW_CONFIG.strokeColor)
+const nameRowConfig = computed<StudioNameRowConfig>(() => ({
+  enabled: nameRowEnabled.value,
+  text: nameRowText.value,
+  position: nameRowPosition.value,
+  autoCount: nameRowAutoCount.value,
+  count: normalizeNameRowCount(nameRowCount.value),
+  heightMm: normalizeNameRowHeightMm(nameRowHeightMm.value),
+  font: nameRowFont.value,
+  color: nameRowColor.value,
+  strokeEnabled: nameRowStrokeEnabled.value,
+  strokeColor: nameRowStrokeColor.value,
+}))
 const mode = ref<LayoutMode>('custom')
 const grouping = ref<SmartGrouping>('free')
 const groupingOptions = [{ value: 'free', label: '尽量填满' }, { value: 'rows', label: '同类按行' }, { value: 'columns', label: '同类按列' }] as const
@@ -208,8 +246,11 @@ const dpiError = computed(() => {
 })
 const lockedPlacements = computed(() => flattenGroups(groups.value))
 function arrangeAssets(source: StudioAsset[], reserved: Placement[]) {
-  return arrangeItems({
-    paper: paper.value,
+  const effectiveGapY = autoGap.value ? 5 : normalizePatternGap(gapYmm.value)
+  const layoutPaper = paperForNameRowLayout(paper.value, nameRowConfig.value, effectiveGapY)
+  const shiftedReserved = shiftPlacementsForNameRow(reserved, paper.value, nameRowConfig.value, effectiveGapY, -1)
+  const result = arrangeItems({
+    paper: layoutPaper,
     gapXmm: normalizePatternGap(gapXmm.value),
     gapYmm: normalizePatternGap(gapYmm.value),
     autoGap: autoGap.value,
@@ -217,7 +258,7 @@ function arrangeAssets(source: StudioAsset[], reserved: Placement[]) {
     grouping: grouping.value,
     splitTemplate: splitTemplate.value,
     splitAutoRotate: splitAutoRotate.value,
-    reserved,
+    reserved: shiftedReserved,
     items: source.map((asset, index) => ({
       id: asset.id,
       ...rotatedBounds(asset.widthMm, asset.heightMm, asset.rotationDeg),
@@ -234,6 +275,10 @@ function arrangeAssets(source: StudioAsset[], reserved: Placement[]) {
         ? imageContour(asset.image, asset.widthMm, asset.heightMm, asset.rotationDeg, asset.ratioLocked) : undefined,
     })),
   })
+  return {
+    ...result,
+    placements: shiftPlacementsForNameRow(result.placements, paper.value, nameRowConfig.value, effectiveGapY, 1),
+  }
 }
 function overlaps(a: Placement, b: Placement): boolean {
   const first = assets.value.find(asset => asset.id === a.itemId)
@@ -317,6 +362,7 @@ function snapshotBoard(): StudioBoard {
     sheetTotal: sheetTotal.value, sheetIndex: sheetIndex.value,
     mode: mode.value, grouping: grouping.value, splitTemplate: splitTemplate.value, splitAutoRotate: splitAutoRotate.value, gapXmm: gapXmm.value, gapYmm: gapYmm.value,
     autoGap: autoGap.value, useContours: useContours.value,
+    nameRow: cloneNameRowConfig(nameRowConfig.value),
     assets: assets.value.map((asset) => ({ ...asset })),
     groups: groups.value.map((group) => ({ ...group, itemIds: [...group.itemIds], placements: group.placements.map((slot) => ({ ...slot })) })),
     manualPlacements: manualPlacements.value.map((slot) => ({ ...slot })),
@@ -337,6 +383,8 @@ const overviewBoards = computed(() => boards.value.flatMap((saved, index) => {
     footerText: board.footerText,
     sheetTotal: normalizeSheetCount(board.sheetTotal),
     sheetIndex: normalizeSheetCount(board.sheetIndex),
+    gapYmm: board.autoGap ? 5 : normalizePatternGap(board.gapYmm),
+    nameRow: cloneNameRowConfig(board.nameRow),
     paper: { ...orientedPaperSize(board.preset, board.orientation, board.customWidth, board.customHeight), marginMm: board.marginMm ?? DEFAULT_PAPER_MARGIN_MM },
     assets: board.placedAssets,
     placements: [...flattenGroups(board.groups), ...board.manualPlacements],
@@ -396,6 +444,17 @@ function selectBoard(index: number): void {
     gapYmm.value = normalizePatternGap(saved.gapYmm)
     autoGap.value = saved.autoGap
     useContours.value = saved.useContours
+    const restoredNameRow = cloneNameRowConfig(saved.nameRow)
+    nameRowEnabled.value = restoredNameRow.enabled
+    nameRowText.value = restoredNameRow.text
+    nameRowPosition.value = restoredNameRow.position
+    nameRowAutoCount.value = restoredNameRow.autoCount
+    nameRowCount.value = restoredNameRow.count
+    nameRowHeightMm.value = restoredNameRow.heightMm
+    nameRowFont.value = restoredNameRow.font
+    nameRowColor.value = restoredNameRow.color
+    nameRowStrokeEnabled.value = restoredNameRow.strokeEnabled
+    nameRowStrokeColor.value = restoredNameRow.strokeColor
     assets.value = saved.assets.map((asset) => ({ ...asset,
       gapXmm: asset.gapXmm === undefined ? undefined : normalizePatternGap(asset.gapXmm),
       gapYmm: asset.gapYmm === undefined ? undefined : normalizePatternGap(asset.gapYmm) }))
@@ -825,7 +884,9 @@ function mergeAllGroups(): void {
 function render(context: CanvasRenderingContext2D, width: number, height: number, guides: boolean,
   scene: BoardScene = { paper: paper.value, assets: placedAssets.value, placements: placements.value,
     numberingEnabled: hasFooter.value, footerPrefix: footerPrefix.value, footerText: footerText.value,
-    sheetTotal: sheetTotal.value, sheetIndex: sheetIndex.value }): void {
+    sheetTotal: sheetTotal.value, sheetIndex: sheetIndex.value,
+    gapYmm: autoGap.value ? 5 : normalizePatternGap(gapYmm.value),
+    nameRow: nameRowConfig.value }): void {
   context.clearRect(0, 0, width, height)
   const output = numberedPaper(scene.paper, scene.numberingEnabled)
   const scaleX = width / output.widthMm
@@ -880,6 +941,7 @@ function render(context: CanvasRenderingContext2D, width: number, height: number
     context.strokeRect(x, y, w, h)
     context.restore()
   }
+  drawStudioNameRow(context, width, height, scene.paper, scene.numberingEnabled, scene.placements, scene.nameRow, scene.gapYmm ?? DEFAULT_PATTERN_GAP_MM)
   drawStudioFooter(context, width, height, scene.paper, scene.numberingEnabled,
     composeFooterText(scene.footerPrefix, scene.footerText, { total: scene.sheetTotal, index: scene.sheetIndex }))
 }
@@ -991,6 +1053,33 @@ watch([numberingEnabled, footerPrefix, footerText, sheetTotal, sheetIndex], () =
   if (!clearingDownloadedFooter) clearGenerated()
   void nextTick(renderPreview)
 }, { flush: 'sync' })
+watch([nameRowEnabled, nameRowText, nameRowPosition, nameRowHeightMm], (next, prev) => {
+  if (switchingBoard) return
+  const wasActive = Boolean(prev[0] && String(prev[1] ?? '').trim() !== '')
+  const nowActive = Boolean(next[0] && String(next[1] ?? '').trim() !== '')
+  const layoutChanged = wasActive !== nowActive || (nowActive && (next[2] !== prev[2] || next[3] !== prev[3]))
+  clearGenerated()
+  if (layoutChanged) {
+    if (manualPlacements.value.length > 0 && !groups.value.length && !exporting.value && !uploading.value) {
+      resetLayout()
+    } else if (mode.value === 'split') {
+      autoLayoutIfSplit()
+    } else {
+      layoutPending.value = true
+    }
+  }
+  void nextTick(renderPreview)
+})
+watch([nameRowAutoCount, nameRowCount, nameRowColor, nameRowStrokeEnabled, nameRowStrokeColor], () => {
+  if (switchingBoard) return
+  clearGenerated()
+  void nextTick(renderPreview)
+})
+watch([nameRowEnabled, nameRowFont], ([enabled, font]) => {
+  if (!enabled) return
+  clearGenerated()
+  void ensureCreativeFont(font).then(() => nextTick(renderPreview)).catch(() => nextTick(renderPreview))
+})
 watch([selectedPlacementIndex, selectedPlacementIndices, swapSourceIndex, boxSelection, placementResize], () => { void nextTick(renderPreview) })
 watch([watermarkEnabled, watermarkText, watermarkOpacity], () => {
   void nextTick(() => { renderPreview(); if (overviewOpen.value) overviewCanvases.forEach((_, index) => renderOverviewBoard(index)) })
@@ -1354,6 +1443,7 @@ async function generate(): Promise<void> {
   clearGenerated()
   let canvas: HTMLCanvasElement | null = null
   try {
+    if (isNameRowActive(scene.nameRow)) await ensureCreativeFont(scene.nameRow!.font).catch(() => {})
     await nextTick()
     await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
     let blob: Blob
@@ -1413,6 +1503,7 @@ async function exportAllBoards(): Promise<void> {
   let completed = 0
   try {
     for (const scene of scenes) {
+      if (isNameRowActive(scene.nameRow)) await ensureCreativeFont(scene.nameRow!.font).catch(() => {})
       batchExportLabel.value = `正在导出画板 ${scene.index + 1}（${completed + 1}/${scenes.length}）· ${scene.dpi} DPI`
       status.value = batchExportLabel.value
       exportProgress.value = null
@@ -1544,6 +1635,33 @@ function onSheetCountChange(kind: 'total' | 'index', event: Event): void {
         <input v-model="watermarkText" type="text" maxlength="40" aria-label="水印文字" :disabled="!watermarkEnabled" placeholder="仅供确认 · 禁止盗用" class="studio-input mt-1 w-full disabled:opacity-40" />
         <label class="mt-2 flex items-center gap-2 text-xs text-[#a9bbe1]">浓度<input v-model.number="watermarkOpacity" type="range" min="8" max="50" step="1" aria-label="水印浓度" :disabled="!watermarkEnabled" class="min-w-0 flex-1 accent-[#a78bfa] disabled:opacity-40" /><output class="w-8 text-right">{{ watermarkOpacity }}%</output></label>
         <p class="mt-2 text-[11px] text-[#a9bbe1]">普通 PNG 导出不带水印。</p>
+      </details>
+      <details class="studio-settings-section border-b border-[#31415f] px-4 py-2" aria-label="名字贴设置">
+        <summary class="studio-section-summary">名字贴 <span class="text-[11px] font-normal text-[#8098c5]">（所有排版通用）</span></summary>
+        <label class="flex min-h-7 items-center gap-2 text-xs text-[#c8bbff]"><input v-model="nameRowEnabled" type="checkbox" />启用名字贴</label>
+        <input v-model="nameRowText" type="text" maxlength="30" aria-label="名字文字" :disabled="!nameRowEnabled" placeholder="例如：杭杭" class="studio-input mt-1 w-full disabled:opacity-40" />
+        <div class="mt-2 grid grid-cols-2 gap-1" role="group" aria-label="名字位置">
+          <button type="button" class="studio-choice studio-choice-compact text-xs" :class="{ 'is-active': nameRowPosition === 'top' }" :aria-pressed="nameRowPosition === 'top'" :disabled="!nameRowEnabled" @click="nameRowPosition = 'top'">顶部一排</button>
+          <button type="button" class="studio-choice studio-choice-compact text-xs" :class="{ 'is-active': nameRowPosition === 'bottom' }" :aria-pressed="nameRowPosition === 'bottom'" :disabled="!nameRowEnabled" @click="nameRowPosition = 'bottom'">底部一排</button>
+        </div>
+        <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#a9bbe1]">
+          <label class="flex items-center gap-1">数量<input v-model.number="nameRowCount" type="number" min="1" max="12" step="1" inputmode="numeric" aria-label="名字数量" :disabled="!nameRowEnabled || nameRowAutoCount" class="studio-input w-12 text-center disabled:opacity-40" /></label>
+          <label class="flex items-center gap-1.5 text-[#c8bbff]"><input v-model="nameRowAutoCount" type="checkbox" :disabled="!nameRowEnabled" />自动对齐列</label>
+          <label class="ml-auto flex items-center gap-1">字高<input v-model.number="nameRowHeightMm" type="number" min="3" max="30" step="1" inputmode="numeric" aria-label="名字字高毫米" :disabled="!nameRowEnabled" class="studio-input w-12 text-center disabled:opacity-40" />mm</label>
+        </div>
+        <label class="mt-2 block text-xs text-[#a9bbe1]">字体
+          <select v-model="nameRowFont" aria-label="名字字体" :disabled="!nameRowEnabled" class="studio-input mt-1 w-full disabled:opacity-40">
+            <optgroup v-for="group in creativeFontGroups" :key="group.label" :label="group.label">
+              <option v-for="font in group.fonts" :key="font.id" :value="font.value">{{ font.label }}</option>
+            </optgroup>
+          </select>
+        </label>
+        <div class="mt-2 flex flex-wrap items-center gap-3 text-xs text-[#a9bbe1]">
+          <label class="flex items-center gap-1.5">字色<input v-model="nameRowColor" type="color" aria-label="名字颜色" :disabled="!nameRowEnabled" class="h-6 w-7 cursor-pointer rounded border border-[#3b517b] bg-transparent p-0 disabled:opacity-40" /></label>
+          <label class="flex items-center gap-1.5 text-[#c8bbff]"><input v-model="nameRowStrokeEnabled" type="checkbox" :disabled="!nameRowEnabled" />描边</label>
+          <input v-model="nameRowStrokeColor" type="color" aria-label="名字描边颜色" :disabled="!nameRowEnabled || !nameRowStrokeEnabled" class="h-6 w-7 cursor-pointer rounded border border-[#3b517b] bg-transparent p-0 disabled:opacity-40" />
+        </div>
+        <p class="mt-2 text-[11px] leading-4 text-[#a9bbe1]">开启后自动为所有排版模式预留名字区，不遮挡图案，默认按首行/末行列数对齐。</p>
       </details>
       <details open class="studio-settings-section border-b border-[#31415f] px-4 py-2">
         <summary class="studio-section-summary">管理模式</summary>
