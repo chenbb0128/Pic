@@ -134,6 +134,44 @@ describe('arrangeItems', () => {
       : [[4, 4], [24, 4], [44, 4], [24, 39]])
   })
 
+  it('staggers wrapped copies on alternate rows and keeps fixed gaps', () => {
+    const result = arrangeItems({
+      paper: { widthMm: 70, heightMm: 36, marginMm: 0 }, mode: 'custom', staggerRows: true,
+      gapXmm: 4, gapYmm: 3,
+      items: [{ id: 'A', widthMm: 20, heightMm: 10, quantity: 9, selected: true }],
+    })
+    expect(result.placements.map(p => [p.xMm, p.yMm])).toEqual([
+      [0, 0], [24, 0], [48, 0], [12, 13], [36, 13], [0, 26], [24, 26], [48, 26],
+    ])
+    expect(result.overflow).toBe(1)
+  })
+
+  it('staggers different materials over the previous gaps and inherits their spacing', () => {
+    const result = arrangeItems({
+      paper: { widthMm: 100, heightMm: 60, marginMm: 4 }, mode: 'custom', staggerRows: true,
+      autoGap: true,
+      items: [
+        { id: 'A', widthMm: 20, heightMm: 10, gapXmm: 6, gapYmm: 0, quantity: 2, selected: true },
+        { id: 'B', widthMm: 12, heightMm: 8, quantity: 3, selected: true },
+        { id: 'C', widthMm: 16, heightMm: 9, gapXmm: 0, gapYmm: 3, quantity: 2, selected: true },
+      ],
+    })
+    expect(result.placements.map(p => [p.itemId, p.xMm, p.yMm])).toEqual([
+      ['A', 4, 4], ['A', 30, 4], ['B', 21, 14], ['B', 39, 14], ['B', 57, 14],
+      ['C', 4, 25], ['C', 20, 25],
+    ])
+    expect(result.overflow).toBe(0)
+  })
+
+  it('keeps a full-width staggered copy inside both margins', () => {
+    const result = arrangeItems({
+      paper: { widthMm: 44, heightMm: 30, marginMm: 2 }, mode: 'custom', staggerRows: true,
+      gapMm: 0, items: [{ id: 'wide', widthMm: 40, heightMm: 10, quantity: 2, selected: true }],
+    })
+    expect(result.placements.map(p => [p.xMm, p.yMm])).toEqual([[2, 2], [2, 12]])
+    expect(result.overflow).toBe(0)
+  })
+
   it('starts a custom material on a new row once, keeping its copies together', () => {
     const result = arrangeItems({
       paper: { widthMm: 108, heightMm: 68 }, mode: 'custom', gapXmm: 2, gapYmm: 3,

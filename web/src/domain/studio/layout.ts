@@ -1,5 +1,7 @@
 import { imageSizePresets, type ImageSizePreset } from './imageSizeConversion'
 import { arrangeSmartItems } from './smartPacking'
+import { arrangeGroupedItems } from './groupedPacking'
+import { customItemGap } from './patternSpacing'
 import { DEFAULT_PAPER_MARGIN_MM } from './paperBounds'
 import type { ContourMask } from './contourMask'
 import { packStackedBands } from './bandPacking'
@@ -7,6 +9,7 @@ import { arrangeNeatItems } from './neatPacking'
 import { arrangeSplitItems, DEFAULT_SPLIT_TEMPLATE, SPLIT_TEMPLATES, type SplitTemplate } from './splitPacking'
 
 export { DEFAULT_SPLIT_TEMPLATE, SPLIT_TEMPLATES, type SplitTemplate }
+export { customItemGap }
 
 export type PaperPreset = ImageSizePreset['value'] | 'custom'
 export type Orientation = 'landscape' | 'portrait'
@@ -45,6 +48,7 @@ export interface ArrangeOptions {
   gapYmm?: number
   autoGap?: boolean
   mode: LayoutMode
+  staggerRows?: boolean
   grouping?: SmartGrouping
   splitTemplate?: SplitTemplate
   splitAutoRotate?: boolean
@@ -52,11 +56,6 @@ export interface ArrangeOptions {
   reserved?: Placement[]
 }
 export interface ArrangeResult { placements: Placement[]; overflow: number }
-
-export function customItemGap(item: Pick<LayoutItem, 'gapXmm' | 'gapYmm'> | undefined, axis: 'x' | 'y', fallback: number): number {
-  const value = axis === 'x' ? item?.gapXmm : item?.gapYmm
-  return value !== undefined && Number.isFinite(value) ? Math.max(0, value) : fallback
-}
 
 export function paperSize(preset: PaperPreset, orientation: Orientation): PaperSize {
   if (preset === 'custom') throw new Error('自定义纸张需要输入宽度和高度。')
@@ -110,6 +109,10 @@ export function arrangeItems(options: ArrangeOptions): ArrangeResult {
     ? [...items].sort((a, b) => b.widthMm * b.heightMm - a.widthMm * a.heightMm)
     : mode === 'balanced' ? [...items].sort((a, b) => a.widthMm - b.widthMm)
     : [...items].sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || Number(!!b.important) - Number(!!a.important))
+  if (mode === 'custom' && options.staggerRows) {
+    const placements = arrangeGroupedItems(paper, ordered, gapXmm, gapYmm, options.reserved ?? [], 'staggeredRows')
+    return { placements, overflow: requested - placements.length }
+  }
   const queue = mode === 'custom'
     ? ordered.flatMap((item) => Array.from({ length: Math.min(500, Math.max(0, Math.floor(item.quantity))) }, () => item))
     : []

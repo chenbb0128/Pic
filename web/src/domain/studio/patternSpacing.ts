@@ -1,5 +1,5 @@
 import { CONTOUR_CELL_MM, type ContourMask } from './contourMask'
-import type { Placement } from './layout'
+import type { LayoutItem, Placement } from './layout'
 
 export const DEFAULT_PATTERN_GAP_MM = 4
 export const MIN_PATTERN_GAP_MM = 0
@@ -8,6 +8,11 @@ const EPSILON = 1e-6
 
 export function normalizePatternGap(value: number): number {
   return Number.isFinite(value) ? Math.min(30, Math.max(MIN_PATTERN_GAP_MM, Math.round(value))) : DEFAULT_PATTERN_GAP_MM
+}
+
+export function customItemGap(item: Pick<LayoutItem, 'gapXmm' | 'gapYmm'> | undefined, axis: 'x' | 'y', fallback: number): number {
+  const value = axis === 'x' ? item?.gapXmm : item?.gapYmm
+  return value !== undefined && Number.isFinite(value) ? Math.max(0, value) : fallback
 }
 
 function rectanglesTooClose(a: Placement, b: Placement): boolean {

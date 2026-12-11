@@ -1,4 +1,5 @@
-import { createRenderer, createSSRApp, nextTick, ssrContextKey } from 'vue'
+import { createRenderer, createSSRApp, h, nextTick, ssrContextKey } from 'vue'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { renderToString } from 'vue/server-renderer'
 import { describe, expect, it, vi } from 'vitest'
 import Workspace from './StudioWorkspacePage.vue'
@@ -13,6 +14,47 @@ const renderer = createRenderer<object, object>({
 })
 
 describe('overflow artboards', () => {
+  it('confirms tool navigation only when leaving an edited workspace and preserves edits on cancel', async () => {
+    const confirm = vi.fn(() => false)
+    vi.stubGlobal('window', { confirm })
+    const router = createRouter({ history: createMemoryHistory(), routes: [
+      { path: '/workspace', component: { ...Workspace, render: () => null } },
+      { path: '/cutout', component: { render: () => null } },
+    ] })
+    const app = renderer.createApp({ render: () => h(RouterView) })
+    app.provide(ssrContextKey, {})
+    await router.push('/workspace')
+    app.use(router)
+    app.mount({})
+    try {
+      await router.push('/cutout')
+      expect(confirm).not.toHaveBeenCalled()
+      await router.push('/workspace')
+      await nextTick()
+      const vm = router.currentRoute.value.matched[0]!.instances.default!
+      const state = (vm.$ as unknown as { setupState: Record<string, any> }).setupState
+      state.footerText = '订单A'
+      await router.push('/workspace')
+      expect(confirm).not.toHaveBeenCalled()
+      await router.push('/cutout')
+      expect(confirm).toHaveBeenCalledTimes(1)
+      expect(router.currentRoute.value.path).toBe('/workspace')
+      expect(state.footerText).toBe('订单A')
+      state.footerText = ''
+      state.assets = [{ id: 'a', widthMm: 20, heightMm: 20, quantity: 1, selected: true, rotationDeg: 0 }]
+      state.resetLayout()
+      const placements = [...state.placements]
+      expect(placements).toHaveLength(1)
+      await router.push('/cutout')
+      expect(router.currentRoute.value.path).toBe('/workspace')
+      expect(state.placements).toEqual(placements)
+      confirm.mockReturnValue(true)
+      await router.push('/cutout')
+      expect(confirm).toHaveBeenCalledTimes(3)
+      expect(router.currentRoute.value.path).toBe('/cutout')
+    } finally { app.unmount(); vi.unstubAllGlobals() }
+  })
+
   function footerContext() {
     return { clearRect() {}, save() {}, restore() {}, rotate() {}, translate: vi.fn(), drawImage: vi.fn(),
       beginPath() {}, rect: vi.fn(), clip() {}, measureText: () => ({ width: 50 }), fillText: vi.fn(),
@@ -1658,6 +1700,47 @@ describe('overflow artboards', () => {
       expect(state.placements).toHaveLength(4)
       state.createRemainingBoard()
       expect(state.boards).toHaveLength(3)
+    } finally { cleanup() }
+  })
+
+  it('applies 隔行错开 on layout and remembers the setting per board', async () => {
+    const app = createSSRApp(Workspace)
+    app.component('RouterLink', { render: () => null })
+    const html = await renderToString(app)
+    expect(html).toContain('隔行错开')
+    const { state, asset, cleanup } = mountWorkspace()
+    try {
+      state.gapXmm = 0
+      state.gapYmm = 0
+      state.assets = [asset('one', 6, 50)]
+      state.resetLayout()
+      expect(state.staggerRows).toBe(false)
+      const before = state.placements.map((p: any) => p.xMm)
+      state.staggerRows = true
+      expect(state.layoutPending).toBe(true)
+      expect(state.placements.map((p: any) => p.xMm)).toEqual(before)
+      state.resetLayout()
+      expect(state.placements.map((p: any) => p.xMm)).toEqual([4, 54, 29])
+      state.createRemainingBoard()
+      expect(state.staggerRows).toBe(true)
+      state.staggerRows = false
+      state.selectBoard(0)
+      expect(state.staggerRows).toBe(true)
+    } finally { cleanup() }
+  })
+
+  it('carries inherited 隔行错开 spacing when the preceding image stays on the old board', () => {
+    const { state, asset, cleanup } = mountWorkspace()
+    try {
+      state.staggerRows = true
+      state.assets = [{ ...asset('a', 1, 40), gapXmm: 8, gapYmm: 1 }, asset('b', 8, 30)]
+      state.resetLayout()
+      state.createRemainingBoard()
+      expect(state.assets.map((item: any) => item.id)).toEqual(['b'])
+      const [first, second] = state.placements
+      expect(second.xMm - first.xMm - first.widthMm).toBe(8)
+      const nextRow = state.placements.find((slot: any) => slot.yMm > first.yMm)
+      expect(nextRow.yMm - first.yMm - first.heightMm).toBe(1)
     } finally { cleanup() }
   })
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { matchedRouteKey, onBeforeRouteLeave } from 'vue-router'
 import { useCanvasViewport } from '../composables/useCanvasViewport'
 import { fitSizeMm, originalSizeMm, resizeAssetSize, rotatedBounds } from '../domain/studio/assetGeometry'
 import { DIRECT_CANVAS_MAX_PIXELS, exportSize } from '../domain/studio/exportSize'
@@ -101,6 +102,7 @@ interface StudioBoard {
   sheetTotal: number | ''
   sheetIndex: number | ''
   mode: LayoutMode
+  staggerRows?: boolean
   grouping: SmartGrouping
   splitTemplate?: SplitTemplate
   splitAutoRotate?: boolean
@@ -166,6 +168,7 @@ const nameRowConfig = computed<StudioNameRowConfig>(() => ({
   strokeColor: nameRowStrokeColor.value,
 }))
 const mode = ref<LayoutMode>('custom')
+const staggerRows = ref(false)
 const grouping = ref<SmartGrouping>('free')
 const groupingOptions = [{ value: 'free', label: '尽量填满' }, { value: 'rows', label: '同类按行' }, { value: 'columns', label: '同类按列' }] as const
 const splitTemplate = ref<SplitTemplate>(DEFAULT_SPLIT_TEMPLATE)
@@ -255,6 +258,7 @@ function arrangeAssets(source: StudioAsset[], reserved: Placement[]) {
     gapYmm: normalizePatternGap(gapYmm.value),
     autoGap: autoGap.value,
     mode: mode.value,
+    staggerRows: staggerRows.value,
     grouping: grouping.value,
     splitTemplate: splitTemplate.value,
     splitAutoRotate: splitAutoRotate.value,
@@ -339,14 +343,31 @@ const resizeOutline = computed(() => {
   }
 })
 const countMode = computed(() => mode.value === 'custom' || mode.value === 'smart' || mode.value === 'neat')
-const remainingAssets = computed(() => countMode.value ? assets.value
-  .filter((asset) => asset.selected || asset.lockedGroupId)
-  .map((asset) => ({
-    ...asset,
-    quantity: Math.max(0, (Number.isFinite(asset.quantity) ? Math.min(500, Math.max(0, Math.floor(asset.quantity))) : 0) - (placementCounts.value.get(asset.id) ?? 0)),
-    selected: true,
-    lockedGroupId: undefined,
-  })).filter((asset) => asset.quantity > 0) : [])
+const remainingAssets = computed(() => {
+  if (!countMode.value) return []
+  const remaining: StudioAsset[] = []
+  let carriedGapX: number | undefined
+  let carriedGapY: number | undefined
+  for (const asset of assets.value) {
+    if ((!asset.selected && !asset.lockedGroupId) || !Number.isFinite(asset.quantity)) continue
+    const target = Math.min(500, Math.floor(asset.quantity))
+    if (target <= 0) continue
+    const quantity = target - (placementCounts.value.get(asset.id) ?? 0)
+    if (quantity <= 0) {
+      // A material left on this sheet may supply the next material's spacing.
+      if (mode.value === 'custom' && staggerRows.value) {
+        carriedGapX = asset.gapXmm ?? carriedGapX
+        carriedGapY = asset.gapYmm ?? carriedGapY
+      }
+      continue
+    }
+    remaining.push({ ...asset, quantity, selected: true, lockedGroupId: undefined,
+      gapXmm: asset.gapXmm ?? carriedGapX, gapYmm: asset.gapYmm ?? carriedGapY })
+    carriedGapX = undefined
+    carriedGapY = undefined
+  }
+  return remaining
+})
 const overflow = computed(() => countMode.value
   ? remainingAssets.value.reduce((sum, asset) => sum + asset.quantity, 0)
   : layoutOverflow.value)
@@ -354,15 +375,33 @@ const previewWidth = 1200
 const previewHeight = computed(() => Math.round(previewWidth * outputPaper.value.heightMm / outputPaper.value.widthMm))
 const selectedCount = computed(() => assets.value.filter((asset) => asset.selected && !asset.lockedGroupId).length)
 
-function snapshotBoard(): StudioBoard {
+function boardSettings() {
   return {
     preset: preset.value, orientation: orientation.value,
     customWidth: customWidth.value, customHeight: customHeight.value, marginMm: marginMm.value, dpi: dpi.value,
     numberingEnabled: numberingEnabled.value, footerPrefix: footerPrefix.value, footerText: footerText.value,
     sheetTotal: sheetTotal.value, sheetIndex: sheetIndex.value,
     mode: mode.value, grouping: grouping.value, splitTemplate: splitTemplate.value, splitAutoRotate: splitAutoRotate.value, gapXmm: gapXmm.value, gapYmm: gapYmm.value,
-    autoGap: autoGap.value, useContours: useContours.value,
+    autoGap: autoGap.value, useContours: useContours.value, staggerRows: staggerRows.value,
     nameRow: cloneNameRowConfig(nameRowConfig.value),
+  }
+}
+
+function workspaceSettingsKey(): string {
+  return JSON.stringify([boardSettings(), watermarkEnabled.value, watermarkText.value, watermarkOpacity.value])
+}
+const initialSettings = workspaceSettingsKey()
+if (inject(matchedRouteKey, undefined)) {
+  onBeforeRouteLeave(() => {
+    const hasEdits = assets.value.length > 0 || boards.value.length > 1 || uploading.value ||
+      workspaceSettingsKey() !== initialSettings
+    return !hasEdits || window.confirm('当前自动排版有编辑内容，切换工具后将清空本次画板。确定切换吗？')
+  })
+}
+
+function snapshotBoard(): StudioBoard {
+  return {
+    ...boardSettings(),
     assets: assets.value.map((asset) => ({ ...asset })),
     groups: groups.value.map((group) => ({ ...group, itemIds: [...group.itemIds], placements: group.placements.map((slot) => ({ ...slot })) })),
     manualPlacements: manualPlacements.value.map((slot) => ({ ...slot })),
@@ -437,6 +476,7 @@ function selectBoard(index: number): void {
     sheetTotal.value = normalizeSheetCount(saved.sheetTotal)
     sheetIndex.value = normalizeSheetCount(saved.sheetIndex)
     mode.value = saved.mode
+    staggerRows.value = saved.staggerRows ?? false
     grouping.value = saved.grouping
     splitTemplate.value = saved.splitTemplate ?? DEFAULT_SPLIT_TEMPLATE
     splitAutoRotate.value = saved.splitAutoRotate ?? true
@@ -588,7 +628,7 @@ function setAssetGap(id: string, axis: 'x' | 'y', event: Event): void {
   const normalized = value === undefined ? undefined : normalizePatternGap(Number.isFinite(value) ? value : asset[key] ?? DEFAULT_PATTERN_GAP_MM)
   input.value = normalized === undefined ? '' : String(normalized)
   updateAsset(id, { [key]: normalized })
-  status.value = '已保存定制间距，点击「排版」后应用；留空跟随全局，相邻图案取较大值。'
+  status.value = '已保存定制间距，点击「排版」后应用。'
 }
 
 function setAssetNewRow(id: string, value: boolean): void {
@@ -1040,7 +1080,7 @@ function onWorkspaceKeydown(event: KeyboardEvent): void {
   status.value = '已取消画板选择，图片位置和素材勾选保持不变。'
 }
 
-watch([paper, gapXmm, gapYmm, autoGap, mode, grouping, splitTemplate, splitAutoRotate, useContours, assets], () => {
+watch([paper, gapXmm, gapYmm, autoGap, mode, staggerRows, grouping, splitTemplate, splitAutoRotate, useContours, assets], () => {
   if (!switchingBoard) {
     layoutPending.value = true
     clearCanvasSelection()
@@ -1668,7 +1708,11 @@ function onSheetCountChange(kind: 'total' | 'index', event: Event): void {
         <div class="grid grid-cols-3 gap-1">
           <button v-for="option in ([{ value: 'balanced', label: '均衡', hint: '各图等量' }, { value: 'compact', label: '省料', hint: '大图优先' }, { value: 'custom', label: '定制', hint: '列表顺序逐行' }, { value: 'smart', label: '智能填充', hint: '列表靠前先排' }, { value: 'neat', label: '整齐排版', hint: '分块对齐' }, { value: 'split', label: '分格拼版', hint: '上1下2等格' }] as const)" :key="option.value" type="button" class="studio-choice studio-mode-choice min-w-0" :class="{ 'is-active': mode === option.value }" :aria-pressed="mode === option.value" @click="selectMode(option.value)"><span class="text-xs font-semibold">{{ option.label }}</span><small class="text-[10px]">{{ option.hint }}</small></button>
         </div>
-        <p v-if="mode === 'custom'" class="mt-2 text-[11px] leading-5 text-[#a9bbe1]">按图片列表从上到下优先满足数量并逐行排版；大图旁的小图可按列纵向叠放。尺寸、数量和留边不变，行内整体居中。</p>
+        <template v-if="mode === 'custom'">
+          <label class="mt-2 flex items-center gap-2 text-xs text-[#c8bbff]"><input v-model="staggerRows" type="checkbox" :disabled="exporting || uploading" />隔行错开</label>
+          <p v-if="staggerRows" class="mt-1 text-[11px] leading-5 text-[#a9bbe1]">每换一张素材另起一行，同图排满也换行。偶数行向右错半格，横距和纵距沿用上一张素材的设置。</p>
+          <p v-else class="mt-1 text-[11px] leading-5 text-[#a9bbe1]">按图片列表从上到下优先满足数量并逐行排版；大图旁的小图可按列纵向叠放。尺寸、数量和留边不变，行内整体居中。</p>
+        </template>
         <p v-if="mode === 'smart'" class="mt-2 text-[11px] leading-5 text-[#a9bbe1]">按图片列表从上到下优先满足数量，再按所选方式填充剩余空间；保持尺寸和角度。{{ autoGap ? '自动间距为 5mm。' : '使用当前横纵间距。' }}</p>
         <p v-if="mode === 'neat'" class="mt-2 text-[11px] leading-5 text-[#a9bbe1]">整齐优先：按尺寸分块对齐，相近宽度的小图可在大图旁纵向叠放。不缩图、不自动旋转，不穿插透明空隙；列表靠前的数量优先，放不下可新建画板排剩余。{{ autoGap ? '自动使用固定 5mm 间距，不拉伸填满。' : '保持当前横纵间距。' }}无锁组时整体居中；有锁组时保留原位并避让。可能比智能填充少排。</p>
         <template v-if="mode === 'split'">
@@ -1805,10 +1849,11 @@ function onSheetCountChange(kind: 'total' | 'index', event: Event): void {
             <span aria-hidden="true">°</span>
           </label>
           <div class="flex basis-full flex-wrap items-center gap-x-3 gap-y-1 border-t border-[#31415f] pt-1" :class="{ 'opacity-50': mode !== 'custom' }">
-            <label class="flex items-center gap-1">横距<input type="number" :min="MIN_PATTERN_GAP_MM" max="30" step="1" inputmode="numeric" placeholder="全局" :value="asset.gapXmm ?? ''" :disabled="mode !== 'custom' || !!asset.lockedGroupId || exporting || uploading" class="studio-input studio-size-input" :aria-label="`${asset.name} 横向间距毫米`" @change="setAssetGap(asset.id, 'x', $event)" /><span>mm</span></label>
-            <label class="flex items-center gap-1">纵距<input type="number" :min="MIN_PATTERN_GAP_MM" max="30" step="1" inputmode="numeric" placeholder="全局" :value="asset.gapYmm ?? ''" :disabled="mode !== 'custom' || !!asset.lockedGroupId || exporting || uploading" class="studio-input studio-size-input" :aria-label="`${asset.name} 纵向间距毫米`" @change="setAssetGap(asset.id, 'y', $event)" /><span>mm</span></label>
-            <label class="flex items-center gap-1"><input type="checkbox" :checked="!!asset.startNewRow" :disabled="mode !== 'custom' || !!asset.lockedGroupId || exporting || uploading" :aria-label="`${asset.name} 另起一行`" @change="setAssetNewRow(asset.id, ($event.target as HTMLInputElement).checked)" />另起一行</label>
-            <span class="text-[10px] text-[#8098c5]">仅定制模式 · 留空跟随全局<template v-if="mode === 'custom' && autoGap && (asset.gapXmm !== undefined || asset.gapYmm !== undefined)"> · 独立间距的方向不自动拉伸</template></span>
+            <label class="flex items-center gap-1">横距<input type="number" :min="MIN_PATTERN_GAP_MM" max="30" step="1" inputmode="numeric" :placeholder="mode === 'custom' && staggerRows ? '沿用' : '全局'" :value="asset.gapXmm ?? ''" :disabled="mode !== 'custom' || !!asset.lockedGroupId || exporting || uploading" class="studio-input studio-size-input" :aria-label="`${asset.name} 横向间距毫米`" @change="setAssetGap(asset.id, 'x', $event)" /><span>mm</span></label>
+            <label class="flex items-center gap-1">纵距<input type="number" :min="MIN_PATTERN_GAP_MM" max="30" step="1" inputmode="numeric" :placeholder="mode === 'custom' && staggerRows ? '沿用' : '全局'" :value="asset.gapYmm ?? ''" :disabled="mode !== 'custom' || !!asset.lockedGroupId || exporting || uploading" class="studio-input studio-size-input" :aria-label="`${asset.name} 纵向间距毫米`" @change="setAssetGap(asset.id, 'y', $event)" /><span>mm</span></label>
+            <label v-if="mode !== 'custom' || !staggerRows" class="flex items-center gap-1"><input type="checkbox" :checked="!!asset.startNewRow" :disabled="mode !== 'custom' || !!asset.lockedGroupId || exporting || uploading" :aria-label="`${asset.name} 另起一行`" @change="setAssetNewRow(asset.id, ($event.target as HTMLInputElement).checked)" />另起一行</label>
+            <span v-if="mode === 'custom' && staggerRows" class="text-[10px] text-[#8098c5]">留空沿用上一张，首张使用全局间距</span>
+            <span v-else class="text-[10px] text-[#8098c5]">仅定制模式 · 留空跟随全局<template v-if="mode === 'custom' && autoGap && (asset.gapXmm !== undefined || asset.gapYmm !== undefined)"> · 独立间距的方向不自动拉伸</template></span>
           </div>
           <div class="flex basis-full items-center justify-between gap-2 text-[11px] leading-5" aria-live="polite">
             <span v-if="asset.lockedGroupId" class="text-[#c8bbff]">已锁组 · 已排 {{ placementCounts.get(asset.id) ?? 0 }} 个</span>
