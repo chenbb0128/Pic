@@ -4,6 +4,7 @@ import { DEFAULT_PAPER_MARGIN_MM } from './paperBounds'
 
 export type SplitTemplate =
   | 'top1-bottom2'
+  | 'top1-bottom3'
   | 'top1-bottom1'
   | 'grid-2x2'
   | 'left1-right2'
@@ -22,6 +23,7 @@ export interface SplitTemplateOption {
 
 export const SPLIT_TEMPLATES: readonly SplitTemplateOption[] = [
   { value: 'top1-bottom2', label: '上 1 下 2', hint: '上1大 + 下2小', slotCount: 3 },
+  { value: 'top1-bottom3', label: '上 1 下 3', hint: '上1大 + 左下1右下2', slotCount: 4 },
   { value: 'top1-bottom1', label: '上下 2 格', hint: '上下均分 2 大', slotCount: 2 },
   { value: 'grid-2x2', label: '田字 4 格', hint: '2×2 均分 4 格', slotCount: 4 },
   { value: 'left1-right2', label: '左 1 右 2', hint: '左1大 + 右2小', slotCount: 3 },
@@ -158,6 +160,19 @@ export function splitTemplateCells(
       { xMm: marginMm, yMm: marginMm, widthMm: halfW, heightMm: innerH },
       { xMm: marginMm + halfW + gx, yMm: marginMm, widthMm: halfW, heightMm: halfH },
       { xMm: marginMm + halfW + gx, yMm: marginMm + halfH + gy, widthMm: halfW, heightMm: halfH },
+    ]
+  }
+
+  if (template === 'top1-bottom3') {
+    const halfW = (innerW - gx) / 2
+    const halfH = (innerH - gy) / 2
+    const quarterH = (halfH - gy) / 2
+    if (halfW <= 0 || halfH <= 0 || quarterH <= 0) return []
+    return [
+      { xMm: marginMm, yMm: marginMm, widthMm: innerW, heightMm: halfH },
+      { xMm: marginMm, yMm: marginMm + halfH + gy, widthMm: halfW, heightMm: halfH },
+      { xMm: marginMm + halfW + gx, yMm: marginMm + halfH + gy, widthMm: halfW, heightMm: quarterH },
+      { xMm: marginMm + halfW + gx, yMm: marginMm + halfH + gy + quarterH + gy, widthMm: halfW, heightMm: quarterH },
     ]
   }
 

@@ -1690,6 +1690,11 @@ function onSheetCountChange(kind: 'total' | 'index', event: Event): void {
                   <line x1="1" y1="15" x2="23" y2="15" />
                   <line x1="12" y1="15" x2="12" y2="29" />
                 </template>
+                <template v-else-if="tpl.value === 'top1-bottom3'">
+                  <line x1="1" y1="15" x2="23" y2="15" />
+                  <line x1="12" y1="15" x2="12" y2="29" />
+                  <line x1="12" y1="22" x2="23" y2="22" />
+                </template>
                 <template v-else-if="tpl.value === 'top1-bottom1'">
                   <line x1="1" y1="15" x2="23" y2="15" />
                 </template>

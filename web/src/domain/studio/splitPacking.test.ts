@@ -14,6 +14,25 @@ describe('split-grid packing (分格拼版)', () => {
     expect(cells[2]).toEqual({ xMm: 74, yMm: 107, widthMm: 66, heightMm: 99 })
   })
 
+  it('splits A5 portrait into top1-bottom3 (1 top + 1 bottom-left + 2 stacked bottom-right)', () => {
+    const cells = splitTemplateCells(a5Portrait, 'top1-bottom3', 4, 4)
+    expect(cells).toHaveLength(4)
+    expect(cells[0]).toEqual({ xMm: 4, yMm: 4, widthMm: 136, heightMm: 99 })
+    expect(cells[1]).toEqual({ xMm: 4, yMm: 107, widthMm: 66, heightMm: 99 })
+    expect(cells[2]).toEqual({ xMm: 74, yMm: 107, widthMm: 66, heightMm: 47.5 })
+    expect(cells[3]).toEqual({ xMm: 74, yMm: 158.5, widthMm: 66, heightMm: 47.5 })
+
+    const items = ['img1', 'img2', 'img3', 'img4'].map((id) => ({
+      id,
+      widthMm: 40,
+      heightMm: 30,
+      quantity: 1,
+      selected: true,
+    }))
+    const arranged = arrangeSplitItems(a5Portrait, items, 4, 4, 'top1-bottom3', true)
+    expect(arranged.placements.map((p) => p.itemId)).toEqual(['img1', 'img2', 'img3', 'img4'])
+  })
+
   it('auto-rotates a single portrait image by 90° in the top wide cell and keeps 0° in bottom tall cells', () => {
     const result = arrangeItems({
       paper: a5Portrait,
