@@ -293,3 +293,30 @@ test('preselects built-in A13 Christmas ahead of a saved template with the same 
   section.children[4].children[0].click({ stopPropagation() {} })
   assert.deepEqual(sent, [{ id: '圣诞.png', qty: 2 }])
 })
+
+test('preselects A04 Dreamy Purple and A06 Sweet Pink-Blue from updated SKU codes', () => {
+  const builtIns = JSON.parse(catalog)
+  const captureA04 = fixture({ document: panelDocument('A04梦幻紫格') })
+  let sentA04
+  const sectionA04 = captureA04.buildSection(builtIns, (_img, _orderNo, templates) => {
+    sentA04 = JSON.parse(JSON.stringify(templates))
+  })
+  const rowA04 = sectionA04.children[2].children.find(item => item.children[2].textContent === '梦幻紫格')
+  assert.ok(rowA04)
+  assert.equal(rowA04.children[1].textContent, 'A04')
+  assert.equal(rowA04.children[3].style.display, 'inline-flex')
+  sectionA04.children[4].children[0].click({ stopPropagation() {} })
+  assert.deepEqual(sentA04, [{ id: '梦幻紫格.png', qty: 2 }])
+
+  const captureA06 = fixture({ document: panelDocument('A06甜粉蓝星') })
+  let sentA06
+  const sectionA06 = captureA06.buildSection(builtIns, (_img, _orderNo, templates) => {
+    sentA06 = JSON.parse(JSON.stringify(templates))
+  })
+  const rowA06 = sectionA06.children[2].children.find(item => item.children[2].textContent === '甜粉蓝星')
+  assert.ok(rowA06)
+  assert.equal(rowA06.children[1].textContent, 'A06')
+  assert.equal(rowA06.children[3].style.display, 'inline-flex')
+  sectionA06.children[4].children[0].click({ stopPropagation() {} })
+  assert.deepEqual(sentA06, [{ id: '甜粉蓝星.png', qty: 2 }])
+})

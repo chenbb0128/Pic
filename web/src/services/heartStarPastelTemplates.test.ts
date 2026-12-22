@@ -101,8 +101,8 @@ describe('Dreamy Purple & Sweet Pink-Blue A5 templates', () => {
     expect(desktopHtml).toContain('pastel-templates.js?v=3')
     expect(desktopHtml).toContain('<option value="梦幻紫格.png">梦幻紫格 · A5 竖版</option>')
     expect(desktopHtml).toContain('<option value="甜粉蓝星.png">甜粉蓝星 · A5 竖版</option>')
-    expect(desktopCatalog.some((t: any) => t.id === '梦幻紫格.png')).toBe(true)
-    expect(desktopCatalog.some((t: any) => t.id === '甜粉蓝星.png')).toBe(true)
+    expect(desktopCatalog.some((t: any) => t.code === 'A04' && t.id === '梦幻紫格.png' && t.legacyWebId === '模板粉色.png')).toBe(true)
+    expect(desktopCatalog.some((t: any) => t.code === 'A06' && t.id === '甜粉蓝星.png' && t.legacyWebId === '模板黄色.png')).toBe(true)
     for (const file of ['dreamy-purple-template.png', 'sweet-pink-blue-template.png']) {
       const webBytes = readFileSync(new URL(`../../public/embedded/heart-star/assets/${file}`, import.meta.url))
       const desktopBytes = readFileSync(new URL(`../../../vagaga/public/embedded/heart-star/assets/${file}`, import.meta.url))

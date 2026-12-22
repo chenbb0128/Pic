@@ -898,10 +898,12 @@ test('an image remark is shown after saving and can be cleared without editing o
   assert.equal(first.remark, '')
 })
 
-test('historical A05 orders still use blue after new A05 orders switch to Strawberry Sweetheart', async t => {
+test('historical A04/A05/A06 orders keep legacy templates after SKU codes switch to new designs', async t => {
   const env = environment(t, {
     getAppInfo: async () => ({ templates: [
+      { code: 'A04', name: '梦幻紫格', webId: '梦幻紫格.png', legacyWebId: '模板粉色.png' },
       { code: 'A05', name: '草莓甜心', webId: '草莓.png', legacyWebId: '模板蓝色.png' },
+      { code: 'A06', name: '甜粉蓝星', webId: '甜粉蓝星.png', legacyWebId: '模板黄色.png' },
     ] }),
   })
   await env.store.loadInfo()
@@ -910,8 +912,12 @@ test('historical A05 orders still use blue after new A05 orders switch to Strawb
   const assignments = templateId => Array.from(view.specificationsFor({
     ...material, templates: [{ templateId, quantity: 2 }],
   }), spec => [spec.webId, spec.quantity])
-  assert.deepEqual(assignments('A05'), [['草莓.png', null], ['模板蓝色.png', 2]])
-  assert.deepEqual(assignments('草莓.png'), [['草莓.png', 2]])
+  assert.deepEqual(assignments('A04'), [['梦幻紫格.png', null], ['草莓.png', null], ['甜粉蓝星.png', null], ['模板粉色.png', 2]])
+  assert.deepEqual(assignments('梦幻紫格.png'), [['梦幻紫格.png', 2], ['草莓.png', null], ['甜粉蓝星.png', null]])
+  assert.deepEqual(assignments('A05'), [['梦幻紫格.png', null], ['草莓.png', null], ['甜粉蓝星.png', null], ['模板蓝色.png', 2]])
+  assert.deepEqual(assignments('草莓.png'), [['梦幻紫格.png', null], ['草莓.png', 2], ['甜粉蓝星.png', null]])
+  assert.deepEqual(assignments('A06'), [['梦幻紫格.png', null], ['草莓.png', null], ['甜粉蓝星.png', null], ['模板黄色.png', 2]])
+  assert.deepEqual(assignments('甜粉蓝星.png'), [['梦幻紫格.png', null], ['草莓.png', null], ['甜粉蓝星.png', 2]])
 })
 
 test('selecting the shared version replaces an open order only after the replacement succeeds', async t => {
