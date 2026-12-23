@@ -46,14 +46,39 @@ describe('heart-star v3.2 integrated features', () => {
       const bytes = readFileSync(new URL('../../public/embedded/heart-star/' + rel, import.meta.url))
       const { width, height, alpha } = sheetAlpha(bytes)
       expect([width, height]).toEqual([cfg.w, cfg.h])
-      if (cfg.clipFittedPhotos) {
-        cfg.slots.forEach((slot: any, idx: number) => {
-          const cx = Math.round(slot.photoArea.x), cy = Math.round(slot.photoArea.y)
-          expect(alpha(cx, cy), `${def.name} slot ${idx} center alpha`).toBeGreaterThanOrEqual(200)
-        })
-      }
+      cfg.slots.forEach((slot: any, idx: number) => {
+        const pa = slot.photoArea
+        const x0 = Math.max(0, Math.floor(pa.x - pa.w / 2))
+        const x1 = Math.min(width - 1, Math.ceil(pa.x + pa.w / 2))
+        const y0 = Math.max(0, Math.floor(pa.y - pa.h / 2))
+        const y1 = Math.min(height - 1, Math.ceil(pa.y + pa.h / 2))
+        if (def.name === '黄色星星模板.png' && slot.bottom) {
+          // Bottom L[O]VE / Y[O]U slots sit cleanly inside the transparent O gaps without overlapping adjacent letters
+          let overlap = 0
+          for (let y = y0; y <= y1; y++) {
+            for (let x = x0; x <= x1; x++) {
+              if (alpha(x, y) >= 128) overlap++
+            }
+          }
+          expect(overlap, `${def.name} bottom slot ${idx} letter overlap`).toBe(0)
+          return
+        }
+        const cx = Math.round(pa.x), cy = Math.round(pa.y)
+        expect(alpha(cx, cy), `${def.name} slot ${idx} center alpha`).toBeGreaterThanOrEqual(200)
+        let outside = 0
+        for (let y = y0; y <= y1; y++) {
+          for (let x = x0; x <= x1; x++) {
+            if (alpha(x, y) < 128) outside++
+          }
+        }
+        expect(outside, `${def.name} slot ${idx} (${slot.type}) overflow pixels`).toBe(0)
+      })
     }
-    expect(toolHtml).toContain('standalone-templates.js?v=2')
+    const desktopStandalone = readFileSync(new URL('../../../vagaga/public/embedded/heart-star/standalone-templates.js', import.meta.url), 'utf8')
+    const desktopHtml = readFileSync(new URL('../../../vagaga/public/embedded/heart-star/index.html', import.meta.url), 'utf8')
+    expect(desktopStandalone).toBe(standaloneSource)
+    expect(toolHtml).toContain('standalone-templates.js?v=3')
+    expect(desktopHtml).toContain('standalone-templates.js?v=3')
     expect(toolHtml).toContain('HeartStarStandaloneTemplates.register')
   })
 

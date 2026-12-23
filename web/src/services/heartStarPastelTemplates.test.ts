@@ -68,11 +68,11 @@ describe('Dreamy Purple & Sweet Pink-Blue A5 templates', () => {
 
     // Bottom 4 I ♥ ME slots on 梦幻紫格.png must be marked bottom: true
     expect(templates['梦幻紫格.png'].slots.slice(32).every((s: any) => s.bottom === true)).toBe(true)
-    expect(toolHtml).toContain('pastel-templates.js?v=3')
+    expect(toolHtml).toContain('pastel-templates.js?v=4')
     expect(toolHtml).toContain('HeartStarPastelTemplates.register')
   })
 
-  it('keeps every default photo center on solid motif pixels and maintains generous portrait proportions across all 74 slots', () => {
+  it('keeps every default photoArea strictly inside solid motif pixels across all 74 slots', () => {
     const api = loadPastelModule()
     for (const def of api.definitions) {
       const rel = def.source.split('?')[0].replace('./', '')
@@ -86,8 +86,23 @@ describe('Dreamy Purple & Sweet Pink-Blue A5 templates', () => {
         expect(slot.w * 0.62).toBeCloseTo(photo.w, 2)
         expect(slot.h * 0.62).toBeCloseTo(photo.h, 2)
         expect(alpha(Math.round(photo.x), Math.round(photo.y)), `${def.name} slot ${i + 1} center`).toBeGreaterThanOrEqual(200)
+
+        // Every pixel of photoArea must sit strictly inside the painted motif (0 overflow)
+        const x0 = Math.max(0, Math.floor(photo.x - photo.w / 2))
+        const x1 = Math.min(width - 1, Math.ceil(photo.x + photo.w / 2))
+        const y0 = Math.max(0, Math.floor(photo.y - photo.h / 2))
+        const y1 = Math.min(height - 1, Math.ceil(photo.y + photo.h / 2))
+        let outside = 0
+        for (let y = y0; y <= y1; y++) {
+          for (let x = x0; x <= x1; x++) {
+            if (alpha(x, y) < 128) outside++
+          }
+        }
+        expect(outside, `${def.name} slot ${i + 1} (${slot.type}) overflow pixels`).toBe(0)
+
         if (!slot.bottom) {
-          expect(photo.w / art.w, `${def.name} slot ${i + 1} width share`).toBeGreaterThanOrEqual(0.58)
+          const minShare = slot.type === 'star' ? 0.36 : slot.type === 'heart' ? 0.45 : slot.type === 'circle' ? 0.60 : 0.72
+          expect(photo.w / art.w, `${def.name} slot ${i + 1} width share`).toBeGreaterThanOrEqual(minShare)
         }
       })
     }
@@ -98,7 +113,7 @@ describe('Dreamy Purple & Sweet Pink-Blue A5 templates', () => {
     const desktopHtml = readFileSync(new URL('../../../vagaga/public/embedded/heart-star/index.html', import.meta.url), 'utf8')
     const desktopCatalog = JSON.parse(readFileSync(new URL('../../../vagaga/src-tauri/assets/templates.json', import.meta.url), 'utf8'))
     expect(desktopPastel).toBe(source)
-    expect(desktopHtml).toContain('pastel-templates.js?v=3')
+    expect(desktopHtml).toContain('pastel-templates.js?v=4')
     expect(desktopHtml).toContain('<option value="梦幻紫格.png">梦幻紫格 · A5 竖版</option>')
     expect(desktopHtml).toContain('<option value="甜粉蓝星.png">甜粉蓝星 · A5 竖版</option>')
     expect(desktopCatalog.some((t: any) => t.code === 'A04' && t.id === '梦幻紫格.png' && t.legacyWebId === '模板粉色.png')).toBe(true)
