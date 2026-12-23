@@ -7,6 +7,7 @@ mod data_dir;
 pub mod mysql;
 mod material_export;
 mod network_drivers;
+mod order_files;
 mod qiniu_settings;
 mod qiniu_store;
 mod qiniu_sync;
@@ -136,6 +137,18 @@ pub fn run() {
                 }
             });
 
+            // 后台自动同步桌面「自动生图存图」到共享存储（仅在当前工位开启开关时生效）
+            let of_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                    let state = of_handle.state::<AppState>();
+                    if let Some(outcome) = order_files::background_auto_sync(&state).await {
+                        let _ = of_handle.emit("order-files:synced", &outcome);
+                    }
+                }
+            });
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -199,6 +212,17 @@ pub fn run() {
             shops::save_shop,
             shops::assign_legacy_shops,
             shops::set_shop_orders_archived,
+            order_files::order_files_settings,
+            order_files::order_files_save_settings,
+            order_files::order_files_pick_sync_dir,
+            order_files::order_files_search,
+            order_files::order_files_fetch_preview,
+            order_files::order_files_copy_image,
+            order_files::order_files_save_as,
+            order_files::order_files_save_order_to_folder,
+            order_files::order_files_sync_folder,
+            order_files::order_files_pick_and_upload,
+            order_files::order_files_delete,
         ])
         .run(tauri::generate_context!())
         .expect("vagaga 启动失败");

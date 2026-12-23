@@ -6,6 +6,7 @@ pub fn configure(scope: &tauri::scope::fs::Scope, data_root: &Path) -> tauri::Re
     scope.allow_directory(data_root.join("images"), true)?;
     scope.allow_directory(data_root.join("productions"), true)?;
     scope.allow_directory(data_root.join("templates"), true)?;
+    scope.allow_directory(data_root.join("order_files"), true)?;
     Ok(())
 }
 

@@ -252,3 +252,58 @@ export interface ShopCatalog {
   legacyAssignments: Record<string, string>
   sharedArchives: Record<string, string>
 }
+
+export type OrderFileKind = 'preview' | 'normal' | 'final' | 'other'
+
+export interface OrderFilesSettings {
+  syncDir: string
+  autoSync: boolean
+  storageReady: boolean
+  storageLabel: string
+  mysqlReady: boolean
+}
+
+export interface OrderFileItem {
+  id: string
+  orderNumber: string
+  batchDate: string
+  kind: OrderFileKind
+  versionNo: number
+  versionLabel: string
+  fileName: string
+  mime: string
+  byteLength: number
+  sha256: string
+  createdAt: string
+  localPath: string | null
+}
+
+export interface OrderFileGroup {
+  orderNumber: string
+  batchDate: string
+  latestVersion: number
+  updatedAt: string
+  files: OrderFileItem[]
+}
+
+export interface OrderFilesSearchResult {
+  query: string
+  totalOrders: number
+  totalFiles: number
+  orders: OrderFileGroup[]
+}
+
+export interface OrderFilesSyncResult {
+  dir: string
+  scanned: number
+  uploaded: number
+  skipped: number
+  failed: number
+  errors: string[]
+}
+
+export interface OrderFilesBatchSaveResult {
+  folder: string
+  saved: number
+  failed: number
+}

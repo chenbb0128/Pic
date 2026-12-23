@@ -9,6 +9,10 @@ import type {
   CloudNotice,
   OrderDetail,
   OrderEntry,
+  OrderFilesBatchSaveResult,
+  OrderFilesSearchResult,
+  OrderFilesSettings,
+  OrderFilesSyncResult,
   OrderImage,
   OrderSort,
   OrderSummary,
@@ -304,4 +308,52 @@ export function restoreSharedTemplate(id: string): Promise<void> {
 
 export function syncTemplates(): Promise<{ updated: number; errors: string[] }> {
   return invoke('sync_templates')
+}
+
+export function getOrderFilesSettings(): Promise<OrderFilesSettings> {
+  return invoke('order_files_settings')
+}
+
+export function saveOrderFilesSettings(syncDir: string, autoSync: boolean): Promise<OrderFilesSettings> {
+  return invoke('order_files_save_settings', { syncDir, autoSync })
+}
+
+export function pickOrderFilesSyncDir(): Promise<string | null> {
+  return invoke('order_files_pick_sync_dir')
+}
+
+export function searchOrderFiles(query: string, limit = 40): Promise<OrderFilesSearchResult> {
+  return invoke('order_files_search', { query, limit })
+}
+
+export function fetchOrderFilePreview(id: string): Promise<string> {
+  return invoke('order_files_fetch_preview', { id })
+}
+
+export function copyOrderFileImage(id: string): Promise<void> {
+  return invoke('order_files_copy_image', { id })
+}
+
+export function saveOrderFileAs(id: string): Promise<string | null> {
+  return invoke('order_files_save_as', { id })
+}
+
+export function saveOrderFilesToFolder(orderNumber: string): Promise<OrderFilesBatchSaveResult | null> {
+  return invoke('order_files_save_order_to_folder', { orderNumber })
+}
+
+export function syncOrderFilesFolder(dir?: string): Promise<OrderFilesSyncResult> {
+  return invoke('order_files_sync_folder', { dir: dir ?? null })
+}
+
+export function pickAndUploadOrderFiles(orderNumber?: string): Promise<OrderFilesSyncResult | null> {
+  return invoke('order_files_pick_and_upload', { orderNumber: orderNumber ?? null })
+}
+
+export function deleteOrderFile(id: string): Promise<boolean> {
+  return invoke('order_files_delete', { id })
+}
+
+export function onOrderFilesSynced(handler: (result: OrderFilesSyncResult) => void): Promise<() => void> {
+  return listen<OrderFilesSyncResult>('order-files:synced', e => handler(e.payload))
 }

@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { BookOpen, ClipboardList, CloudDownload, CloudUpload, LayoutTemplate, LoaderCircle, Settings } from '@lucide/vue'
+import { BookOpen, ClipboardList, CloudDownload, CloudUpload, FolderSearch, LayoutTemplate, LoaderCircle, Settings } from '@lucide/vue'
 import { Toaster } from 'vue-sonner'
 import 'vue-sonner/style.css'
 import TitleBar from './components/TitleBar.vue'
 import { Button } from './components/ui/button'
 import OrdersView from './views/OrdersView.vue'
+import OrderFilesView from './views/OrderFilesView.vue'
 import WorkflowDialog from './components/WorkflowDialog.vue'
 import QuickStartDialog from './components/QuickStartDialog.vue'
 import SettingsView from './views/SettingsView.vue'
@@ -17,6 +18,7 @@ import type { WorkflowPreview } from './types'
 const store = useOrdersStore()
 const pages = [
   { id: 'orders', label: '订单', icon: ClipboardList },
+  { id: 'orderFiles', label: '云端查图', icon: FolderSearch },
   { id: 'templates', label: '模板中心', icon: LayoutTemplate },
   { id: 'settings', label: '设置', icon: Settings },
 ] as const
@@ -185,6 +187,9 @@ onBeforeUnmount(() => {
             </Button>
           </template>
         </OrdersView>
+        <KeepAlive>
+          <OrderFilesView v-if="view === 'orderFiles'" @open-settings="view = 'settings'" />
+        </KeepAlive>
         <KeepAlive>
           <TemplatesView v-if="view === 'templates'" />
         </KeepAlive>

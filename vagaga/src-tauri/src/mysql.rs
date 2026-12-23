@@ -285,7 +285,7 @@ impl MyClient {
         }
     }
 
-    async fn conn(&self) -> Result<Conn, String> {
+    pub(crate) async fn conn(&self) -> Result<Conn, String> {
         tokio::time::timeout(std::time::Duration::from_secs(10), self.pool.get_conn())
             .await
             .map_err(|_| "连接 MySQL 超时。".to_string())?
