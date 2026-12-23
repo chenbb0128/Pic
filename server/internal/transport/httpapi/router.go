@@ -23,14 +23,15 @@ type ReadyCheck struct {
 }
 
 type RouterOptions struct {
-	App             config.AppConfig
-	HTTP            config.HTTPConfig
-	Logger          *slog.Logger
-	ReadyTimeout    time.Duration
-	ReadinessChecks []ReadyCheck
-	Metrics         *platformmetrics.Metrics
-	LibraryHandler  http.Handler
-	VagagaHandler   http.Handler
+	App               config.AppConfig
+	HTTP              config.HTTPConfig
+	Logger            *slog.Logger
+	ReadyTimeout      time.Duration
+	ReadinessChecks   []ReadyCheck
+	Metrics           *platformmetrics.Metrics
+	LibraryHandler    http.Handler
+	VagagaHandler     http.Handler
+	OrderFilesHandler http.Handler
 }
 
 func NewRouter(opts RouterOptions) (*gin.Engine, error) {
@@ -74,9 +75,13 @@ func NewRouter(opts RouterOptions) (*gin.Engine, error) {
 		response.OK(c, gin.H{"status": "ok"})
 	})
 	router.GET("/ready", readyHandler(opts.Logger, opts.ReadyTimeout, opts.ReadinessChecks))
-	if opts.LibraryHandler != nil || opts.VagagaHandler != nil {
+	if opts.LibraryHandler != nil || opts.VagagaHandler != nil || opts.OrderFilesHandler != nil {
 		router.Any("/api/v1/*path", func(c *gin.Context) {
 			path := c.Request.URL.Path
+			if opts.OrderFilesHandler != nil && (path == vagaga.OrderFilesPrefix || strings.HasPrefix(path, vagaga.OrderFilesPrefix+"/")) {
+				opts.OrderFilesHandler.ServeHTTP(c.Writer, c.Request)
+				return
+			}
 			if opts.VagagaHandler != nil && (path == vagaga.Prefix || strings.HasPrefix(path, vagaga.Prefix+"/")) {
 				opts.VagagaHandler.ServeHTTP(c.Writer, c.Request)
 				return

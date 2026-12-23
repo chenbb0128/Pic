@@ -13,6 +13,7 @@ export function createAppRouter(history: RouterHistory = createWebHistory()) {
       { path: '/tools/renumber', name: 'renumber', component: () => import('../pages/NumberingEditorPage.vue') },
       { path: '/tools/heart-star', name: 'heart-star', component: () => import('../pages/HeartStarPage.vue') },
       { path: '/tools/face-pack', name: 'face-pack', component: () => import('../pages/FacePackPage.vue') },
+      { path: '/order-files', name: 'order-files', component: () => import('../pages/OrderFilesPage.vue') },
       { path: '/pricing', name: 'pricing', component: () => import('../pages/PricingPage.vue') },
       { path: '/help', component: () => import('../pages/HelpPage.vue') },
     ],

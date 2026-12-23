@@ -101,3 +101,11 @@ func (q *qiniuStore) stat(ctx context.Context, key string) (objectInfo, error) {
 func (q *qiniuStore) download(key string) string {
 	return storage.MakePrivateURLv2(q.creds, q.downloadURL, key, time.Now().Add(downloadTTL).Unix())
 }
+
+func (q *qiniuStore) downloadAs(key, fileName string) string {
+	if strings.TrimSpace(fileName) == "" {
+		return q.download(key)
+	}
+	target := key + "?attname=" + url.QueryEscape(fileName)
+	return storage.MakePrivateURL(q.creds, q.downloadURL, target, time.Now().Add(downloadTTL).Unix())
+}

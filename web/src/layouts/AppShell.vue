@@ -7,6 +7,7 @@
           <RouterLink class="rounded-lg px-2.5 py-2 text-slate-300 hover:bg-slate-800" active-class="bg-indigo-500/25 text-white" to="/workspace">自动排版</RouterLink>
           <RouterLink class="rounded-lg px-2.5 py-2 text-slate-300 hover:bg-slate-800" active-class="bg-indigo-500/25 text-white" to="/tools/heart-star">爱心星星 🔒</RouterLink>
           <RouterLink class="rounded-lg px-2.5 py-2 text-slate-300 hover:bg-slate-800" active-class="bg-indigo-500/25 text-white" to="/tools/face-pack">萌娃头套 🔒</RouterLink>
+          <RouterLink class="rounded-lg px-2.5 py-2 text-slate-300 hover:bg-slate-800" active-class="bg-indigo-500/25 text-white" to="/order-files">订单查图</RouterLink>
           <RouterLink class="rounded-lg px-2.5 py-2 text-slate-300 hover:bg-slate-800" active-class="bg-indigo-500/25 text-white" to="/cutout">抠图</RouterLink>
           <RouterLink class="rounded-lg px-2.5 py-2 text-slate-300 hover:bg-slate-800" active-class="bg-indigo-500/25 text-white" to="/tools/recolor">改色</RouterLink>
           <RouterLink class="rounded-lg px-2.5 py-2 text-slate-300 hover:bg-slate-800" active-class="bg-indigo-500/25 text-white" to="/tools/polka">波点</RouterLink>
@@ -25,6 +26,7 @@
             <RouterLink class="rounded-lg px-3 py-2 hover:bg-slate-800" to="/workspace">自动排版</RouterLink>
             <RouterLink class="rounded-lg px-3 py-2 hover:bg-slate-800" to="/tools/heart-star">爱心星星排版 🔒</RouterLink>
             <RouterLink class="rounded-lg px-3 py-2 hover:bg-slate-800" to="/tools/face-pack">萌娃头套套脸 🔒</RouterLink>
+            <RouterLink class="rounded-lg px-3 py-2 hover:bg-slate-800" to="/order-files">订单云端查图</RouterLink>
             <RouterLink class="rounded-lg px-3 py-2 hover:bg-slate-800" to="/cutout">自动抠图（预留）</RouterLink>
             <RouterLink class="rounded-lg px-3 py-2 hover:bg-slate-800" to="/tools/recolor">线稿改色</RouterLink>
             <RouterLink class="rounded-lg px-3 py-2 hover:bg-slate-800" to="/tools/polka">波点生成</RouterLink>

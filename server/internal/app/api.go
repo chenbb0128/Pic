@@ -103,6 +103,12 @@ func NewAPI(cfg config.Config, logger *slog.Logger) (*API, error) {
 	if templateDB != nil {
 		vagagaDB = templateDB
 	}
+	orderFilesHandler, orderFilesDB := vagaga.OrderFilesFromEnvironment(vagagaDB, sqlDB, func(err error) {
+		logger.Error("order files", "error", err)
+	})
+	if orderFilesDB != nil {
+		vagagaDB = orderFilesDB
+	}
 	libraryHandler, err := library.FromEnvironment(sqlDB, sharedTemplates)
 	if err != nil {
 		if db != nil {
@@ -118,14 +124,15 @@ func NewAPI(cfg config.Config, logger *slog.Logger) (*API, error) {
 	}
 	api := &API{database: db, redis: redis, vagagaDB: vagagaDB}
 	router, err := httpapi.NewRouter(httpapi.RouterOptions{
-		App:             cfg.App,
-		HTTP:            cfg.HTTP,
-		Logger:          logger,
-		ReadyTimeout:    readinessTimeout(cfg),
-		ReadinessChecks: checks,
-		Metrics:         metrics,
-		LibraryHandler:  libraryHandler,
-		VagagaHandler:   vagagaHandler,
+		App:               cfg.App,
+		HTTP:              cfg.HTTP,
+		Logger:            logger,
+		ReadyTimeout:      readinessTimeout(cfg),
+		ReadinessChecks:   checks,
+		Metrics:           metrics,
+		LibraryHandler:    libraryHandler,
+		VagagaHandler:     vagagaHandler,
+		OrderFilesHandler: orderFilesHandler,
 	})
 	if err != nil {
 		_ = api.close()
