@@ -810,6 +810,220 @@ pub(crate) async fn order_files_fetch_preview(
     Ok(path.to_string_lossy().to_string())
 }
 
+fn extract_png_ppm(bytes: &[u8]) -> Option<(i32, i32)> {
+    const SIG: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    if bytes.len() < 8 || &bytes[..8] != SIG {
+        return None;
+    }
+    let mut off = 8usize;
+    while off + 12 <= bytes.len() {
+        let len = u32::from_be_bytes(bytes[off..off + 4].try_into().ok()?) as usize;
+        let kind = &bytes[off + 4..off + 8];
+        let data_start = off + 8;
+        let data_end = data_start.checked_add(len)?;
+        if data_end + 4 > bytes.len() {
+            break;
+        }
+        if kind == b"pHYs" && len == 9 {
+            let x = u32::from_be_bytes(bytes[data_start..data_start + 4].try_into().ok()?);
+            let y = u32::from_be_bytes(bytes[data_start + 4..data_start + 8].try_into().ok()?);
+            let unit = bytes[data_start + 8];
+            if unit == 1 && x > 0 && y > 0 {
+                return Some((x.min(i32::MAX as u32) as i32, y.min(i32::MAX as u32) as i32));
+            }
+            return None;
+        }
+        if kind == b"IDAT" || kind == b"IEND" {
+            break;
+        }
+        off = data_end + 4;
+    }
+    None
+}
+
+fn extract_jpeg_ppm(bytes: &[u8]) -> Option<(i32, i32)> {
+    if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
+        return None;
+    }
+    let mut off = 2usize;
+    while off + 4 <= bytes.len() {
+        if bytes[off] != 0xFF {
+            break;
+        }
+        let marker = bytes[off + 1];
+        if marker == 0xD9 || marker == 0xDA {
+            break;
+        }
+        let seg_len = u16::from_be_bytes(bytes[off + 2..off + 4].try_into().ok()?) as usize;
+        if seg_len < 2 || off + 2 + seg_len > bytes.len() {
+            break;
+        }
+        if marker == 0xE0 && seg_len >= 16 && &bytes[off + 4..off + 9] == b"JFIF\0" {
+            let units = bytes[off + 11];
+            let xd = u16::from_be_bytes(bytes[off + 12..off + 14].try_into().ok()?) as f64;
+            let yd = u16::from_be_bytes(bytes[off + 14..off + 16].try_into().ok()?) as f64;
+            if xd > 0.0 && yd > 0.0 {
+                if units == 1 {
+                    return Some(((xd / 0.0254).round() as i32, (yd / 0.0254).round() as i32));
+                }
+                if units == 2 {
+                    return Some(((xd * 100.0).round() as i32, (yd * 100.0).round() as i32));
+                }
+            }
+        }
+        off += 2 + seg_len;
+    }
+    None
+}
+
+fn extract_pixels_per_meter(bytes: &[u8]) -> (i32, i32) {
+    extract_png_ppm(bytes)
+        .or_else(|| extract_jpeg_ppm(bytes))
+        .unwrap_or((0, 0))
+}
+
+fn build_dibv5_bytes(width: u32, height: u32, rgba: &[u8], x_ppm: i32, y_ppm: i32) -> Vec<u8> {
+    const HEADER_SIZE: usize = 124;
+    let pixel_bytes = (width as usize) * (height as usize) * 4;
+    let mut out = vec![0u8; HEADER_SIZE + pixel_bytes];
+    // BITMAPV5HEADER
+    out[0..4].copy_from_slice(&(HEADER_SIZE as u32).to_le_bytes()); // bV5Size
+    out[4..8].copy_from_slice(&(width as i32).to_le_bytes()); // bV5Width
+    out[8..12].copy_from_slice(&(height as i32).to_le_bytes()); // bV5Height (positive = bottom-up)
+    out[12..14].copy_from_slice(&1u16.to_le_bytes()); // bV5Planes
+    out[14..16].copy_from_slice(&32u16.to_le_bytes()); // bV5BitCount
+    out[16..20].copy_from_slice(&3u32.to_le_bytes()); // bV5Compression = BI_BITFIELDS
+    out[20..24].copy_from_slice(&(pixel_bytes as u32).to_le_bytes()); // bV5SizeImage
+    out[24..28].copy_from_slice(&x_ppm.to_le_bytes()); // bV5XPelsPerMeter
+    out[28..32].copy_from_slice(&y_ppm.to_le_bytes()); // bV5YPelsPerMeter
+    out[40..44].copy_from_slice(&0x00FF_0000u32.to_le_bytes()); // bV5RedMask
+    out[44..48].copy_from_slice(&0x0000_FF00u32.to_le_bytes()); // bV5GreenMask
+    out[48..52].copy_from_slice(&0x0000_00FFu32.to_le_bytes()); // bV5BlueMask
+    out[52..56].copy_from_slice(&0xFF00_0000u32.to_le_bytes()); // bV5AlphaMask
+    out[56..60].copy_from_slice(&0x7352_4742u32.to_le_bytes()); // bV5CSType = LCS_sRGB ('sRGB')
+    out[108..112].copy_from_slice(&4u32.to_le_bytes()); // bV5Intent = LCS_GM_IMAGES
+
+    let stride = (width as usize) * 4;
+    for y in 0..height as usize {
+        let src_row = &rgba[(height as usize - 1 - y) * stride..(height as usize - y) * stride];
+        let dst_row = &mut out[HEADER_SIZE + y * stride..HEADER_SIZE + (y + 1) * stride];
+        for x in 0..width as usize {
+            let s = x * 4;
+            dst_row[s] = src_row[s + 2]; // B
+            dst_row[s + 1] = src_row[s + 1]; // G
+            dst_row[s + 2] = src_row[s]; // R
+            dst_row[s + 3] = src_row[s + 3]; // A
+        }
+    }
+    out
+}
+
+fn build_hdrop_bytes(path: &Path) -> Vec<u8> {
+    // DROPFILES header (20 bytes): pFiles=20, pt=(0,0), fNC=0, fWide=1
+    let mut out = vec![0u8; 20];
+    out[0..4].copy_from_slice(&20u32.to_le_bytes());
+    out[16..20].copy_from_slice(&1u32.to_le_bytes());
+    let path_str = path.to_string_lossy();
+    for unit in path_str.encode_utf16() {
+        out.extend_from_slice(&unit.to_le_bytes());
+    }
+    // Double NUL terminator for UTF-16LE file list
+    out.extend_from_slice(&[0, 0, 0, 0]);
+    out
+}
+
+fn stage_clipboard_file(data_root: &Path, id: &str, file_name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    let safe_name = Path::new(file_name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("image.png");
+    let dir = cache_dir(data_root).join("clipboard").join(id);
+    fs::create_dir_all(&dir).map_err(|e| format!("创建剪贴板缓存目录失败：{e}"))?;
+    let target = dir.join(safe_name);
+    fs::write(&target, bytes).map_err(|e| format!("写入剪贴板缓存文件失败：{e}"))?;
+    Ok(target)
+}
+
+#[cfg(windows)]
+fn copy_file_to_system_clipboard(
+    staged_file: &Path,
+    mime: &str,
+    raw_bytes: &[u8],
+    dibv5_bytes: &[u8],
+) -> Result<(), String> {
+    use std::ptr;
+    use windows_sys::Win32::Foundation::GlobalFree;
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    };
+    use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+
+    const CF_HDROP: u32 = 15;
+    const CF_DIBV5: u32 = 17;
+
+    unsafe fn set_bytes(format: u32, data: &[u8]) -> Result<(), String> {
+        let hmem = GlobalAlloc(GMEM_MOVEABLE, data.len());
+        if hmem.is_null() {
+            return Err("分配剪贴板内存失败".into());
+        }
+        let dst = GlobalLock(hmem) as *mut u8;
+        if dst.is_null() {
+            GlobalFree(hmem);
+            return Err("锁定剪贴板内存失败".into());
+        }
+        ptr::copy_nonoverlapping(data.as_ptr(), dst, data.len());
+        GlobalUnlock(hmem);
+        if SetClipboardData(format, hmem).is_null() {
+            GlobalFree(hmem);
+            return Err(format!("写入剪贴板格式 {format} 失败"));
+        }
+        Ok(())
+    }
+
+    let hdrop = build_hdrop_bytes(staged_file);
+    let mut opened = false;
+    for _ in 0..10 {
+        if unsafe { OpenClipboard(ptr::null_mut()) } != 0 {
+            opened = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    if !opened {
+        return Err("剪贴板正被其他程序占用，请稍后重试".into());
+    }
+
+    let result = unsafe {
+        if EmptyClipboard() == 0 {
+            Err("清空剪贴板失败".into())
+        } else {
+            // 1. Register & write original PNG bytes (preserves exact 600 DPI pHYs + alpha in WPS / PS / Office / Chrome)
+            if mime == "image/png" {
+                let name: Vec<u16> = "PNG\0".encode_utf16().collect();
+                let cf_png = RegisterClipboardFormatW(name.as_ptr());
+                if cf_png != 0 {
+                    let _ = set_bytes(cf_png, raw_bytes);
+                }
+            } else if mime == "image/jpeg" {
+                let name: Vec<u16> = "JFIF\0".encode_utf16().collect();
+                let cf_jfif = RegisterClipboardFormatW(name.as_ptr());
+                if cf_jfif != 0 {
+                    let _ = set_bytes(cf_jfif, raw_bytes);
+                }
+            }
+            // 2. Write CF_HDROP pointing to the exact original file (for WPS web / Explorer / WeChat / chat apps)
+            set_bytes(CF_HDROP, &hdrop)?;
+            // 3. Write CF_DIBV5 with exact physical DPI (bV5XPelsPerMeter / bV5YPelsPerMeter) + alpha
+            set_bytes(CF_DIBV5, dibv5_bytes)
+        }
+    };
+    unsafe {
+        CloseClipboard();
+    }
+    result
+}
+
 #[tauri::command]
 pub(crate) async fn order_files_copy_image(
     state: State<'_, AppState>,
@@ -820,19 +1034,35 @@ pub(crate) async fn order_files_copy_image(
         .await?
         .ok_or("找不到该图片记录或已被删除")?;
     let path = ensure_local_file(&state.data_root, &rec).await?;
+    let data_root = state.data_root.clone();
+    let rec_id = rec.id.clone();
+    let file_name = rec.file_name.clone();
+    let mime = rec.mime.clone();
     tokio::task::spawn_blocking(move || {
         let bytes = fs::read(&path).map_err(|e| format!("读取图片失败：{e}"))?;
         let decoded = image::load_from_memory(&bytes).map_err(|e| format!("解码图片失败：{e}"))?;
         let rgba = decoded.to_rgba8();
         let (width, height) = rgba.dimensions();
-        let mut clipboard = arboard::Clipboard::new().map_err(|e| format!("打开剪贴板失败：{e}"))?;
-        clipboard
-            .set_image(arboard::ImageData {
-                width: width as usize,
-                height: height as usize,
-                bytes: rgba.into_raw().into(),
-            })
-            .map_err(|e| format!("写入剪贴板失败：{e}"))
+        #[cfg(windows)]
+        {
+            let staged = stage_clipboard_file(&data_root, &rec_id, &file_name, &bytes)?;
+            let (x_ppm, y_ppm) = extract_pixels_per_meter(&bytes);
+            let dibv5 = build_dibv5_bytes(width, height, rgba.as_raw(), x_ppm, y_ppm);
+            copy_file_to_system_clipboard(&staged, &mime, &bytes, &dibv5)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (&data_root, &rec_id, &file_name, &mime);
+            let mut clipboard =
+                arboard::Clipboard::new().map_err(|e| format!("打开剪贴板失败：{e}"))?;
+            clipboard
+                .set_image(arboard::ImageData {
+                    width: width as usize,
+                    height: height as usize,
+                    bytes: rgba.into_raw().into(),
+                })
+                .map_err(|e| format!("写入剪贴板失败：{e}"))
+        }
     })
     .await
     .map_err(|e| format!("复制图片失败：{e}"))?
@@ -1075,5 +1305,40 @@ mod tests {
             "order-files/261222-467958505110508/0123456789abcdef_final_v2.png"
         );
         assert_eq!(escape_like(r"100%_a\b"), r"100\%\_a\\b");
+    }
+
+    #[test]
+    fn extracts_600_dpi_from_png_phys_and_jpeg_jfif_and_builds_dibv5() {
+        // Minimal PNG with pHYs = 23622 x 23622 px/m (600 DPI)
+        let mut png = Vec::new();
+        png.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+        png.extend_from_slice(&9u32.to_be_bytes());
+        png.extend_from_slice(b"pHYs");
+        png.extend_from_slice(&23622u32.to_be_bytes());
+        png.extend_from_slice(&23622u32.to_be_bytes());
+        png.push(1);
+        png.extend_from_slice(&0u32.to_be_bytes()); // dummy crc
+        assert_eq!(extract_pixels_per_meter(&png), (23622, 23622));
+
+        // Minimal JPEG with JFIF APP0 600 DPI (units=1, xd=600, yd=600)
+        let mut jpg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10];
+        jpg.extend_from_slice(b"JFIF\0");
+        jpg.extend_from_slice(&[1, 1, 1]); // version 1.1, units=1 (dpi)
+        jpg.extend_from_slice(&600u16.to_be_bytes());
+        jpg.extend_from_slice(&600u16.to_be_bytes());
+        jpg.extend_from_slice(&[0, 0]);
+        assert_eq!(extract_pixels_per_meter(&jpg), (23622, 23622));
+
+        let dib = build_dibv5_bytes(2, 1, &[10, 20, 30, 255, 40, 50, 60, 128], 23622, 23622);
+        assert_eq!(dib.len(), 124 + 8);
+        assert_eq!(i32::from_le_bytes(dib[24..28].try_into().unwrap()), 23622);
+        assert_eq!(i32::from_le_bytes(dib[28..32].try_into().unwrap()), 23622);
+        // Pixel 0 RGBA(10,20,30,255) -> BGRA(30,20,10,255)
+        assert_eq!(&dib[124..128], &[30, 20, 10, 255]);
+
+        let hdrop = build_hdrop_bytes(Path::new(r"C:\tmp\test.png"));
+        assert_eq!(u32::from_le_bytes(hdrop[0..4].try_into().unwrap()), 20);
+        assert_eq!(u32::from_le_bytes(hdrop[16..20].try_into().unwrap()), 1);
+        assert!(hdrop.ends_with(&[0, 0, 0, 0]));
     }
 }
